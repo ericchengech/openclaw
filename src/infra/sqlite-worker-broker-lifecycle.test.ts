@@ -10,6 +10,7 @@ import {
   installSqliteDatabaseAdmissions,
 } from "./sqlite-database-admission.js";
 import { SQLITE_DATABASE_GENERATION_LENGTH } from "./sqlite-database-generation.js";
+import { createSqliteDescriptorCustody } from "./sqlite-descriptor-custody.js";
 import { captureSqliteWorkerOpen } from "./sqlite-worker-broker-admission.js";
 import { createSqliteWorkerLifecycle } from "./sqlite-worker-broker-lifecycle.js";
 import { receiveSqliteWorkerReply, settleSqliteWorkerJob } from "./sqlite-worker-broker-reply.js";
@@ -371,6 +372,7 @@ it.each([
         location: `/state/${identity}.sqlite`,
         descriptor: -1,
         descriptorOwner: 0,
+        descriptorCustody: createSqliteDescriptorCustody(-1),
         generationId: identity,
         generation: new SharedArrayBuffer(
           SQLITE_DATABASE_GENERATION_LENGTH * Int32Array.BYTES_PER_ELEMENT,

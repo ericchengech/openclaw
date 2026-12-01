@@ -1,0 +1,3 @@
+# Exercise real overlapping file descriptors, retained worker snapshots, and
+# joined cleanup after cancellation without closing a live SQLite lock.
+48

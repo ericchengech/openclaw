@@ -69,7 +69,7 @@ const seals = resolveGlobalSingleton(
       retain: (record) => state.registry.changeReferences(record, 1),
       release: releaseReference,
       publish: (record) => state.registry.publish(record),
-      descriptor: (record) => state.registry.descriptors.get(record.identity),
+      descriptor: (record) => state.registry.getDescriptorCustody(record.identity),
     }),
 );
 
@@ -214,7 +214,7 @@ export function bindSqliteDatabaseAdmission(database: DatabaseSync, expected?: s
   }
   // Restore descriptor-held facts before schema tracking initializes the new handle.
   const known = state.registry.records.get(observed);
-  if ((known && !isRetired(known)) || state.registry.descriptors.get(observed)?.facts.size) {
+  if ((known && !isRetired(known)) || state.registry.getDescriptorCustody(observed)?.facts.size) {
     admission(database);
   }
 }

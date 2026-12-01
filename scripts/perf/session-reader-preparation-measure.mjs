@@ -222,6 +222,8 @@ const source = [
   "src/state/openclaw-state-read-worker.ts",
   "src/infra/sqlite-database-admission.ts",
   "src/infra/sqlite-database-admission-record.ts",
+  "src/infra/sqlite-database-admission-registry.ts",
+  "src/infra/sqlite-descriptor-custody.ts",
   "src/infra/sqlite-database-admission-context.ts",
   "src/infra/sqlite-database-admission-seal.ts",
   "src/infra/sqlite-worker-database-admission-relay.ts",
