@@ -12,7 +12,6 @@ import { terminalText } from "../../packages/terminal-core/src/safe-text.js";
 import type { PluginInstallRecord } from "../config/types.plugins.js";
 import { resolveServingGitReleasePrefix } from "../infra/git-release-paths.js";
 import { resolveUserPath } from "../infra/home-dir.js";
-import { parseRegistryNpmSpec } from "../infra/npm-registry-spec.js";
 import { resolveOpenClawPackageRootSync } from "../infra/openclaw-root.js";
 import { sameFsObject } from "../infra/path-case.js";
 import { pathMayExistSync } from "../infra/path-existence.js";
@@ -31,10 +30,12 @@ import {
   listManagedPluginNpmRootsForInstallRecords,
   resolveManagedPluginNpmPackage,
 } from "./installed-plugin-npm-roots.js";
-import { loadPluginManifest } from "./manifest.js";
+import { loadPluginManifest, resolvePackageExtensionEntries } from "./manifest.js";
 import { listNpmPackageDirs } from "./npm-package-dirs.js";
 import {
+  conflictingRecordedNpmName,
   requiresNativeNpmPluginManifest,
+  resolveRecordedRegistryNpmSpec,
   resolveTrustedSourceLinkedOfficialNpmInstall,
 } from "./official-external-install-records.js";
 import { safeRealpathSync } from "./path-safety.js";
@@ -88,15 +89,15 @@ export function resolveOpenClawHostDependency(manifest: {
 async function readPackageOpenClawLinkDependencies(
   packageDir: string,
   onPackageReadError?: (error: unknown, packageDir: string) => void,
-  packageNames?: Map<string, string | null>,
+  packageManifests?: Map<string, Record<string, unknown>>,
 ): Promise<Record<string, string> | undefined> {
   try {
     const manifest = await readSafePackageManifest(packageDir);
     if (manifest) {
-      packageNames?.set(
-        path.resolve(packageDir),
-        typeof manifest.name === "string" ? manifest.name : null,
-      );
+      packageManifests?.set(path.resolve(packageDir), {
+        name: manifest.name,
+        openclaw: manifest.openclaw,
+      });
     }
     const dependency = manifest ? resolveOpenClawHostDependency(manifest) : null;
     return dependency ? { openclaw: dependency.spec } : undefined;
@@ -130,19 +131,10 @@ function hostLinkNpmDir(params: InstalledPluginIndexStoreOptions): string {
 }
 
 const NPM_PACKAGE_SOURCE_HINT = "Check which npm package should supply this plugin.";
-const RESTORE_PACKAGE_HINT = "Restore the plugin from its saved source, then rerun Doctor.";
-
-function conflictingRecordedNpmName(record: PluginInstallRecord, packageName: string) {
-  if (record.resolvedName && record.resolvedName !== packageName) {
-    return record.resolvedName;
-  }
-  for (const spec of [record.resolvedSpec, record.spec]) {
-    const name = spec && parseRegistryNpmSpec(spec)?.name;
-    if (name && name !== packageName) {
-      return name;
-    }
-  }
-  return undefined;
+function restorePackageHint(record: PluginInstallRecord, name: string): string {
+  const spec = resolveRecordedRegistryNpmSpec(record, name);
+  const hint = "Restore the plugin from its saved source, then rerun Doctor.";
+  return spec ? terminalText`The saved npm spec is ${spec}. ${hint}` : hint;
 }
 
 function createManagedPackageChecks(options: InstalledPluginIndexStoreOptions) {
@@ -165,10 +157,10 @@ function managedPackageIdentityWarning(
   id: string,
   record: PluginInstallRecord,
   packageDir: string,
-  name: unknown,
+  manifest: Record<string, unknown>,
   checks: ReturnType<typeof createManagedPackageChecks>,
 ): string | null | undefined {
-  const npmName = typeof name === "string" ? name.trim() : undefined;
+  const npmName = typeof manifest.name === "string" ? manifest.name.trim() : undefined;
   if (npmName !== undefined) {
     const conflict = conflictingRecordedNpmName(record, npmName);
     if (conflict) {
@@ -180,8 +172,11 @@ function managedPackageIdentityWarning(
     if (!npmName || validatePluginId(npmName) || pathMayExistSync(plugin.manifestPath)) {
       return undefined;
     }
-    if (requiresNativeNpmPluginManifest(id, record, npmName, checks.isTrustedNpmPackage)) {
-      return terminalText`Managed npm package ${npmName} is missing openclaw.plugin.json. ${RESTORE_PACKAGE_HINT}`;
+    if (
+      resolvePackageExtensionEntries(manifest).status !== "missing" ||
+      requiresNativeNpmPluginManifest(id, record, npmName, checks.isTrustedNpmPackage)
+    ) {
+      return terminalText`Managed npm package ${npmName} is missing openclaw.plugin.json. ${restorePackageHint(record, npmName)}`;
     }
     if (
       !matchesExpectedPluginId({ expectedPluginId: id, pluginId: npmName, npmPluginId: npmName })
@@ -218,19 +213,19 @@ async function readManagedPackageWarning(
     }
   }
   if (manifest) {
-    return managedPackageIdentityWarning(id, record, packageDir, manifest.name, checks);
+    return managedPackageIdentityWarning(id, record, packageDir, manifest, checks);
   }
   const conflict = conflictingRecordedNpmName(record, name);
   if (conflict) {
     return terminalText`The install record for ${id} names npm package ${conflict}. Its saved install path points to ${name}. ${NPM_PACKAGE_SOURCE_HINT}`;
   }
   if (pathMayExistSync(packageDir)) {
-    return terminalText`Managed npm package ${name} is missing package.json. ${RESTORE_PACKAGE_HINT}`;
+    return terminalText`Managed npm package ${name} is missing package.json. ${restorePackageHint(record, name)}`;
   }
   const project = await readSafePackageManifest(managed.projectRoot).catch(() => null);
   const dependencies = asOptionalRecord(project?.dependencies);
   if (dependencies && Object.hasOwn(dependencies, name)) {
-    return terminalText`The install directory for managed npm package ${name} is missing. ${RESTORE_PACKAGE_HINT}`;
+    return terminalText`The install directory for managed npm package ${name} is missing. ${restorePackageHint(record, name)}`;
   }
   return undefined;
 }
@@ -615,11 +610,11 @@ export async function repairInstalledOpenClawHostLinks(
       env: params.env,
     });
   // Presence records a successful read, including manifests without an npm name.
-  const packageNames =
+  const packageManifests =
     params.installRecords &&
     (params.logger.warn || params.deferredManagedPackageIds) &&
     params.managedNpmRoots?.length !== 0
-      ? new Map<string, string | null>()
+      ? new Map<string, Record<string, unknown>>()
       : undefined;
   const results = await Promise.allSettled(
     managedNpmRoots.map((npmRoot) =>
@@ -631,7 +626,7 @@ export async function repairInstalledOpenClawHostLinks(
             ? (error, packageDir) => onPackageReadError(error, packageDir, "managed npm")
             : undefined,
         },
-        packageNames,
+        packageManifests,
       ),
     ),
   );
@@ -643,7 +638,7 @@ export async function repairInstalledOpenClawHostLinks(
     managedRepaired += result.value.repaired;
   }
   const checkedManagedPluginIds = new Set<string>();
-  if (packageNames) {
+  if (packageManifests) {
     const selected =
       params.managedNpmRoots && new Set(params.managedNpmRoots.map((root) => path.resolve(root)));
     const pending = params.deferredManagedPackageIds ?? new Set<string>();
@@ -657,8 +652,8 @@ export async function repairInstalledOpenClawHostLinks(
       if (!managed || (selected && !selected.has(managed.projectRoot))) {
         continue;
       }
-      const name = packageNames.get(dir);
-      if (name === undefined) {
+      const manifest = packageManifests.get(dir);
+      if (!manifest) {
         // The relinker already reported errors reading an existing manifest.
         if (!pathMayExistSync(path.join(dir, "package.json"))) {
           checkedManagedPluginIds.add(id);
@@ -666,7 +661,7 @@ export async function repairInstalledOpenClawHostLinks(
         }
         continue;
       }
-      const warning = managedPackageIdentityWarning(id, record, dir, name, checks);
+      const warning = managedPackageIdentityWarning(id, record, dir, manifest, checks);
       if (warning !== undefined) {
         checkedManagedPluginIds.add(id);
       }
@@ -710,14 +705,14 @@ export async function relinkOpenClawPeerDependenciesInManagedNpmRoot(
 
 async function relinkManagedNpmRoot(
   params: Parameters<typeof relinkOpenClawPeerDependenciesInManagedNpmRoot>[0],
-  packageNames?: Map<string, string | null>,
+  packageManifests?: Map<string, Record<string, unknown>>,
 ): Promise<RelinkManagedNpmRootResult> {
   let repaired = 0;
   for (const packageDir of await listManagedNpmRootPackageDirs(params.npmRoot)) {
     const openClawLinkDependencies = await readPackageOpenClawLinkDependencies(
       packageDir,
       params.onPackageReadError,
-      packageNames,
+      packageManifests,
     );
     if (!openClawLinkDependencies) {
       continue;

@@ -161,7 +161,7 @@ it("audits and repairs only the selected managed npm generations", async () => {
   }
 });
 
-it("uses the npm name as the plugin ID when the native manifest is absent", async () => {
+it("distinguishes a missing native manifest from an npm package-name fallback", async () => {
   const stateDir = tempDirs.make("openclaw-npm-id-");
   const name = "@fixture/beta";
   const packageDir = writeManagedNpmPlugin({
@@ -173,23 +173,30 @@ it("uses the npm name as the plugin ID when the native manifest is absent", asyn
   const nativeManifest = path.join(packageDir, "openclaw.plugin.json");
   fs.unlinkSync(nativeManifest);
   const record = { source: "npm", installPath: packageDir } as const;
+  const warnings = async (records: Record<string, PluginInstallRecord>) => {
+    const deferredManagedPackageIds = new Set<string>();
+    await maybeRepairPluginOpenClawHostLinks({
+      ...doctorParams(stateDir, true),
+      installRecords: records,
+      deferredManagedPackageIds,
+    });
+    return await collectManagedNpmPackageWarnings(deferredManagedPackageIds, records, { stateDir });
+  };
+  const missing = `Managed npm package ${name} is missing openclaw.plugin.json. Restore the plugin from its saved source, then rerun Doctor.`;
+  expect(await warnings({ [name]: record })).toEqual([missing]);
+  expect(await warnings({ alpha: record })).toEqual([missing]);
+
+  writeJson(packageDir, { name, version: "1.0.0" });
+  fs.mkdirSync(path.join(packageDir, "skills")); // Claude skills bundles can omit the native manifest.
   const records = { alpha: record, beta: record, gamma: { ...record, resolvedName: name } };
-  const deferredManagedPackageIds = new Set<string>();
-  await maybeRepairPluginOpenClawHostLinks({
-    ...doctorParams(stateDir, true),
-    installRecords: records,
-    deferredManagedPackageIds,
-  });
-  const warnings = () =>
-    collectManagedNpmPackageWarnings(deferredManagedPackageIds, records, { stateDir });
-  expect(await warnings()).toEqual(
+  expect(await warnings(records)).toEqual(
     ["alpha", "gamma"].map(
       (id) =>
         `The install record for ${id} points to npm package ${name}, which uses its name as the plugin ID. Check which npm package should supply this plugin.`,
     ),
   );
   fs.writeFileSync(nativeManifest, "{");
-  expect(await warnings()).toEqual([]);
+  expect(await warnings(records)).toEqual([]);
 });
 
 it("keeps recorded and installed npm names on the same warning line", async () => {
@@ -241,27 +248,28 @@ it.each(["isolated", "legacy"])(
     await writeInstallRecords(stateDir, { brave: record });
     const readSaved = () =>
       installRecordsOwner.readPersistedInstalledPluginIndexInstallRecordsAsync({ stateDir });
+    const guidance = `The saved npm spec is ${record.resolvedSpec}. Restore the plugin from its saved source, then rerun Doctor.`;
     const before = await readSaved();
     expect(before?.brave?.shasum).toBe(record.shasum);
     expect(before?.brave?.integrity).toBeUndefined();
     const repair = () => maybeRepairPluginOpenClawHostLinks(doctorParams(stateDir, true));
     expect(await repair()).toBe(false);
     expect(note).toHaveBeenCalledExactlyOnceWith(
-      `OpenClaw host peer link warnings:\n- Managed npm package ${name} is missing openclaw.plugin.json. Restore the plugin from its saved source, then rerun Doctor.`,
+      `OpenClaw host peer link warnings:\n- Managed npm package ${name} is missing openclaw.plugin.json. ${guidance}`,
       "Plugin registry",
     );
     vi.mocked(note).mockClear();
     fs.unlinkSync(path.join(packageDir, "package.json"));
     expect(await repair()).toBe(false);
     expect(note).toHaveBeenCalledExactlyOnceWith(
-      `OpenClaw host peer link warnings:\n- Managed npm package ${name} is missing package.json. Restore the plugin from its saved source, then rerun Doctor.`,
+      `OpenClaw host peer link warnings:\n- Managed npm package ${name} is missing package.json. ${guidance}`,
       "Plugin registry",
     );
     vi.mocked(note).mockClear();
     fs.rmSync(packageDir, { recursive: true });
     expect(await repair()).toBe(false);
     expect(note).toHaveBeenCalledExactlyOnceWith(
-      `OpenClaw host peer link warnings:\n- The install directory for managed npm package ${name} is missing. Restore the plugin from its saved source, then rerun Doctor.`,
+      `OpenClaw host peer link warnings:\n- The install directory for managed npm package ${name} is missing. ${guidance}`,
       "Plugin registry",
     );
     expect(noteCommandBlock).not.toHaveBeenCalled();

@@ -313,6 +313,31 @@ export function resolveTrustedSourceLinkedOfficialNpmInstall(params: {
   });
 }
 
+/** Name that conflicts with the observed package, when the record supplies one. */
+export function conflictingRecordedNpmName(record: PluginInstallRecord, packageName: string) {
+  if (record.resolvedName && record.resolvedName !== packageName) {
+    return record.resolvedName;
+  }
+  for (const spec of [record.resolvedSpec, record.spec]) {
+    const name = resolveNpmSpecPackageName(spec);
+    if (name && name !== packageName) {
+      return name;
+    }
+  }
+  return undefined;
+}
+
+/** Return the saved registry selector only when the record identifies the same npm package. */
+export function resolveRecordedRegistryNpmSpec(record: PluginInstallRecord, packageName: string) {
+  const spec = (record.resolvedSpec ?? record.spec)?.trim();
+  return spec &&
+    spec !== packageName &&
+    hasTrustedOfficialNpmProvenance(record) &&
+    resolveUnanimousRecordedNpmPackageName(record) === packageName
+    ? spec
+    : undefined;
+}
+
 /** Apply the managed npm installer's native-manifest requirement to a saved source. */
 export function requiresNativeNpmPluginManifest(
   pluginId: string,
