@@ -29,6 +29,7 @@ import {
 } from "./installed-plugin-npm-roots.js";
 import { loadPluginManifest } from "./manifest.js";
 import { listNpmPackageDirs } from "./npm-package-dirs.js";
+import { resolveTrustedSourceLinkedOfficialNpmInstall } from "./official-external-install-records.js";
 import { safeRealpathSync } from "./path-safety.js";
 import { createPluginCache, withPluginCache } from "./plugin-cache.js";
 import {
@@ -573,8 +574,6 @@ export async function repairInstalledOpenClawHostLinks(
       }
       const plugin = withPluginCache(cache, () => loadPluginManifest(dir));
       if (plugin.ok && plugin.manifest.id !== id) {
-        const { resolveTrustedSourceLinkedOfficialNpmInstall } =
-          await import("./official-external-install-records.js");
         const replacement =
           name &&
           resolveTrustedSourceLinkedOfficialNpmInstall({ pluginId: id, record })
