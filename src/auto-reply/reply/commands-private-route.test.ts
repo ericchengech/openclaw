@@ -1,11 +1,10 @@
 import { MAX_DATE_TIMESTAMP_MS } from "@openclaw/normalization-core/number-coercion";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { discordPlugin } from "../../../extensions/discord/api.js";
-import { telegramPlugin } from "../../../extensions/telegram/api.js";
 import { resolveChannelApprovalAdapter } from "../../channels/plugins/index.js";
 import type { ChannelPlugin } from "../../channels/plugins/types.public.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import { resetPluginRuntimeStateForTest, setActivePluginRegistry } from "../../plugins/runtime.js";
+import { loadBundledPluginFacade } from "../../test-utils/bundled-plugin-public-surface.js";
 import {
   createChannelTestPluginBase,
   createTestRegistry,
@@ -125,11 +124,19 @@ afterEach(() => {
 });
 
 it.each([
-  { plugin: discordPlugin, sender: "user:111", recipient: "user:222", tokenKey: "token" },
-  { plugin: telegramPlugin, sender: "111", recipient: "222", tokenKey: "botToken" },
+  { channelId: "discord", sender: "user:111", recipient: "user:222", tokenKey: "token" },
+  { channelId: "telegram", sender: "111", recipient: "222", tokenKey: "botToken" },
 ])(
-  "routes a qualified owner on a sibling $plugin.id account without rebinding approvals",
-  async ({ plugin, sender, recipient, tokenKey }) => {
+  "routes a qualified owner on a sibling $channelId account without rebinding approvals",
+  async ({ channelId, sender, recipient, tokenKey }) => {
+    const facade = await loadBundledPluginFacade<Record<string, ChannelPlugin>>({
+      pluginId: channelId,
+      artifactBasename: "api.js",
+    });
+    const plugin = facade[`${channelId}Plugin`];
+    if (!plugin) {
+      throw new Error(`Missing ${channelId} public channel plugin`);
+    }
     const cfg: OpenClawConfig = {
       commands: {
         ownerAllowFrom: [
