@@ -1,0 +1,6 @@
+# Five continuation findings on the unmerged fifteen-finding core candidate.
+# Covers real worktree restore/cleanup regressions, FaceTime migration controls,
+# and account-qualified owner admission, routing, setup and approval consumers.
+# Includes competing account/global owner precedence and explicit-account controls.
+# Includes default-account precedence with no saved session.
+303
