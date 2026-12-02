@@ -1,5 +1,7 @@
+import fs from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useAutoCleanupTempDirTracker } from "../../../test/helpers/temp-dir.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import {
   DEFERRED_UPDATE_MODEL_RETIREMENT_WARNING,
@@ -15,6 +17,7 @@ import { mocks } from "./repair-sequencing-mocks.test-support.js";
 import { runDoctorRepairSequence } from "./repair-sequencing.js";
 import { registerSharedRuntimeReaderDoctorTests } from "./repair-sequencing.shared-runtime.test-support.js";
 
+const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 const hasDeferredRetirement = vi.hoisted(() => vi.fn(() => false));
 // mock-isolation: Sequencing fixtures own the deferred receipt; never read or write the process update ledger.
 vi.mock(import("../../infra/update-deferred-model-retirement.js"), async (importOriginal) => ({
@@ -256,29 +259,50 @@ describe("doctor repair sequencing", () => {
   it("repairs managed npm plugin drift before missing plugin install repair", async () => {
     const config: OpenClawConfig = { plugins: { entries: { "google-meet": { enabled: true } } } };
     const events: string[] = [];
+    const stateDir = tempDirs.make("doctor-managed-gaps-");
+    const env = { ...process.env, OPENCLAW_STATE_DIR: stateDir };
+    const installPath = (id: string) => path.join(stateDir, "npm", "node_modules", id);
+    const ids = ["restored", "unresolved"];
+    const records = Object.fromEntries(
+      ids.map((id) => [id, { source: "npm", installPath: installPath(id) }]),
+    );
+    for (const id of ids) {
+      fs.mkdirSync(installPath(id), { recursive: true });
+    }
     const refreshedSnapshot = createPluginMetadataSnapshotFixture();
     mocks.loadPluginMetadataSnapshot.mockReturnValueOnce(refreshedSnapshot);
     mocks.maybeRepairStaleManagedNpmBundledPlugins.mockImplementation(() => {
       events.push("bundled-shadow-cleanup");
       return { installRecords: {}, removedPluginIds: ["google-meet"] };
     });
-    mocks.maybeRepairPluginOpenClawHostLinks.mockImplementation(async () => {
-      events.push("openclaw-peer-links");
-      return true;
-    });
+    mocks.maybeRepairPluginOpenClawHostLinks.mockImplementation(
+      async ({ missingManagedPackageIds }: { missingManagedPackageIds: Set<string> }) => {
+        for (const id of ids) {
+          missingManagedPackageIds.add(id);
+        }
+        events.push("openclaw-peer-links");
+        return true;
+      },
+    );
     mocks.repairMissingConfiguredPluginInstalls.mockImplementation(async () => {
       events.push("missing-installs");
-      return { changes: [], warnings: [], records: {} };
+      fs.writeFileSync(path.join(installPath("restored"), "package.json"), "{}");
+      return { changes: [], warnings: [], records };
     });
 
-    const result = await runRepairs(structuredClone(config));
+    const result = await runRepairs(structuredClone(config), { env });
+    expect(result.warningNotes).toContain(
+      "Managed npm package unresolved is missing package.json.",
+    );
+    expect(result.warningNotes.join("\n")).not.toContain("Managed npm package restored");
 
     expect(events).toEqual(["bundled-shadow-cleanup", "openclaw-peer-links", "missing-installs"]);
     expect(mocks.maybeRepairStaleManagedNpmBundledPlugins).toHaveBeenCalledWith(
       expect.objectContaining({ config, prompter: { shouldRepair: true } }),
     );
     expect(mocks.maybeRepairPluginOpenClawHostLinks).toHaveBeenCalledWith({
-      env: process.env,
+      env,
+      missingManagedPackageIds: expect.any(Set),
       prompter: { shouldRepair: true },
     });
     expect(mocks.repairMissingConfiguredPluginInstalls).toHaveBeenCalledWith(

@@ -26,6 +26,7 @@ import type { DoctorPrompter } from "./doctor-prompter.js";
 type PluginHostLinkDoctorParams = InstalledPluginIndexRecordStoreOptions & {
   prompter: Pick<DoctorPrompter, "shouldRepair">;
   installRecords?: Record<string, PluginInstallRecord>;
+  missingManagedPackageIds?: Set<string>;
   beforePersistentEffect?: () => void | Promise<void>;
 };
 
@@ -173,6 +174,7 @@ export async function maybeRepairPluginOpenClawHostLinks(
       warnings.add(`- ${message.replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")}`),
   };
   const repair = await repairInstalledOpenClawHostLinks({
+    missingManagedPackageIds: params.missingManagedPackageIds,
     installRecords,
     extensionsDir: resolveRegisteredPluginExtensionsRoot(params),
     env: params.env,

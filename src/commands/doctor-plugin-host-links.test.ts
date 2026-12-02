@@ -2,11 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { expectDefined } from "@openclaw/normalization-core";
 import { afterEach, expect, it, vi } from "vitest";
-import { note } from "../../packages/terminal-core/src/note.js";
+import { note, noteCommandBlock } from "../../packages/terminal-core/src/note.js";
 import { useAutoCleanupTempDirTracker } from "../../test/helpers/temp-dir.js";
 import type { PluginInstallRecord } from "../config/types.plugins.js";
 import { resolvePluginNpmGenerationProjectDir } from "../plugins/install-paths.js";
 import * as installRecordsOwner from "../plugins/installed-plugin-index-records.js";
+import * as peerLinkTarget from "../plugins/plugin-peer-link-target.js";
 import { seedInstalledPluginIndex } from "../plugins/test-helpers/installed-plugin-index.js";
 import {
   listPluginOpenClawHostLinkIssues,
@@ -22,6 +23,7 @@ import { hermeticEnv } from "./doctor-plugin-registry.test-support.js";
 
 vi.mock("../../packages/terminal-core/src/note.js", () => ({
   note: vi.fn(),
+  noteCommandBlock: vi.fn(),
 }));
 
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
@@ -32,6 +34,7 @@ function writeJson(dir: string, value: unknown, name = "package.json") {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.mocked(note).mockReset();
+  vi.mocked(noteCommandBlock).mockClear();
 });
 
 function makePlugin({
@@ -115,7 +118,9 @@ it("audits and repairs only the selected managed npm generations", async () => {
   const params = doctorParams(stateDir, false);
   const audit = await listPluginOpenClawHostLinkIssues(params);
   const repairParams = { ...params, prompter: { shouldRepair: true } };
+  const manifestReads = vi.spyOn(peerLinkTarget, "readSafePackageManifest");
   await maybeRepairPluginOpenClawHostLinks(repairParams);
+  expect(manifestReads.mock.calls.filter(([dir]) => dir === firstPackage)).toHaveLength(1);
   // The scoped npm package and the plugin ID name different directories even in the same root.
   fs.symlinkSync(
     path.resolve(firstPackage, "../.."),
@@ -128,10 +133,11 @@ it("audits and repairs only the selected managed npm generations", async () => {
     .mocked(note)
     .mock.calls.map(([message]) => message)
     .join("\n");
-  expect(notes.match(/Skipped registered plugin .+/g)).toEqual([
-    "Skipped registered plugin collision: resolves to another plugin.",
-    "Skipped registered plugin collision: resolves to another plugin.",
+  expect(notes.match(/The install record for collision .+/g)).toEqual([
+    "The install record for collision points to a package with manifest ID first.",
+    "The install record for collision points to a package with manifest ID first.",
   ]);
+  expect(notes).not.toContain("Skipped registered plugin");
   expect(
     syncReads.mock.calls.some(([dir]) => String(dir) === path.join(stateDir, "npm", "projects")),
   ).toBe(false);
@@ -174,7 +180,7 @@ it("keeps recorded and installed npm names on the same warning line", async () =
 });
 
 it.each(["isolated", "legacy"])(
-  "reports missing managed files before inferring a plugin ID (%s)",
+  "only diagnoses a missing managed package with a saved shasum and no integrity (%s)",
   async (layout) => {
     const stateDir = tempDirs.make("openclaw-host-missing-manifest-");
     const name = "@openclaw/brave-plugin";
@@ -193,29 +199,35 @@ it.each(["isolated", "legacy"])(
     fs.unlinkSync(path.join(packageDir, "openclaw.plugin.json"));
     fs.mkdirSync(path.join(stateDir, "extensions"));
 
-    const repair = () =>
-      maybeRepairPluginOpenClawHostLinks({
-        ...doctorParams(stateDir, true),
-        installRecords: {
-          brave: {
-            source: "npm",
-            installPath: packageDir,
-            resolvedName: name,
-          },
-        },
-      });
-    await repair();
+    const record = {
+      source: "npm" as const,
+      installPath: packageDir,
+      spec: `${name}@latest`,
+      resolvedSpec: `${name}@2026.11.11`,
+      shasum: "1".repeat(40),
+    };
+    await writeInstallRecords(stateDir, { brave: record });
+    const readSaved = () =>
+      installRecordsOwner.readPersistedInstalledPluginIndexInstallRecordsAsync({ stateDir });
+    const before = await readSaved();
+    expect(before?.brave?.shasum).toBe(record.shasum);
+    expect(before?.brave?.integrity).toBeUndefined();
+    const repair = () => maybeRepairPluginOpenClawHostLinks(doctorParams(stateDir, true));
+    expect(await repair()).toBe(false);
     expect(note).toHaveBeenCalledExactlyOnceWith(
       `OpenClaw host peer link warnings:\n- Managed npm package ${name} is missing package.json.`,
       "Plugin registry",
     );
     vi.mocked(note).mockClear();
     fs.rmSync(packageDir, { recursive: true });
-    await repair();
+    expect(await repair()).toBe(false);
     expect(note).toHaveBeenCalledExactlyOnceWith(
       `OpenClaw host peer link warnings:\n- The install directory for managed npm package ${name} is missing.`,
       "Plugin registry",
     );
+    expect(noteCommandBlock).not.toHaveBeenCalled();
+    expect(fs.existsSync(packageDir)).toBe(false);
+    expect(await readSaved()).toEqual(before);
   },
 );
 
