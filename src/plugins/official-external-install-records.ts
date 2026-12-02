@@ -313,6 +313,24 @@ export function resolveTrustedSourceLinkedOfficialNpmInstall(params: {
   });
 }
 
+/** Apply the managed npm installer's native-manifest requirement to a saved source. */
+export function requiresNativeNpmPluginManifest(
+  pluginId: string,
+  record: PluginInstallRecord,
+  packageName: string,
+  isTrustedNpmPackage: (spec: string) => boolean,
+): boolean {
+  if (!hasTrustedOfficialNpmProvenance(record)) {
+    return false;
+  }
+  const spec = record.spec ?? record.resolvedSpec ?? packageName;
+  return (
+    parseRegistryNpmSpec(spec)?.name === packageName &&
+    (Boolean(resolveTrustedSourceLinkedOfficialNpmInstall({ pluginId, record })) ||
+      isTrustedNpmPackage(spec))
+  );
+}
+
 /** Resolves official ClawHub/npm specs linked to a trusted-source install record. */
 export function resolveTrustedSourceLinkedOfficialClawHubInstall(params: {
   pluginId: string;

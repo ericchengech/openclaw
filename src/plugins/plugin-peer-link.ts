@@ -17,6 +17,7 @@ import { resolveOpenClawPackageRootSync } from "../infra/openclaw-root.js";
 import { sameFsObject } from "../infra/path-case.js";
 import { pathMayExistSync } from "../infra/path-existence.js";
 import { isPathInside } from "../infra/path-guards.js";
+import { resolveBundledPluginSources } from "./bundled-sources.js";
 import {
   matchesExpectedPluginId,
   resolveDefaultPluginNpmDir,
@@ -24,6 +25,7 @@ import {
   resolveRegisteredGitCheckout,
   validatePluginId,
 } from "./install-paths.js";
+import { resolveOpenClawTrustedNpmPackageInstall } from "./install-provenance.js";
 import type { InstalledPluginIndexStoreOptions } from "./installed-plugin-index-store-path.js";
 import {
   listManagedPluginNpmRootsForInstallRecords,
@@ -31,9 +33,12 @@ import {
 } from "./installed-plugin-npm-roots.js";
 import { loadPluginManifest } from "./manifest.js";
 import { listNpmPackageDirs } from "./npm-package-dirs.js";
-import { resolveTrustedSourceLinkedOfficialNpmInstall } from "./official-external-install-records.js";
+import {
+  requiresNativeNpmPluginManifest,
+  resolveTrustedSourceLinkedOfficialNpmInstall,
+} from "./official-external-install-records.js";
 import { safeRealpathSync } from "./path-safety.js";
-import { createPluginCache, withPluginCache, type PluginCache } from "./plugin-cache.js";
+import { createPluginCache, withPluginCache } from "./plugin-cache.js";
 import {
   linkOpenClawPeerDependency,
   readSafePackageManifest,
@@ -125,6 +130,7 @@ function hostLinkNpmDir(params: InstalledPluginIndexStoreOptions): string {
 }
 
 const NPM_PACKAGE_SOURCE_HINT = "Check which npm package should supply this plugin.";
+const RESTORE_PACKAGE_HINT = "Restore the plugin from its saved source, then rerun Doctor.";
 
 function conflictingRecordedNpmName(record: PluginInstallRecord, packageName: string) {
   if (record.resolvedName && record.resolvedName !== packageName) {
@@ -139,13 +145,28 @@ function conflictingRecordedNpmName(record: PluginInstallRecord, packageName: st
   return undefined;
 }
 
+function createManagedPackageChecks(options: InstalledPluginIndexStoreOptions) {
+  let bundled: ReturnType<typeof resolveBundledPluginSources> | undefined;
+  return {
+    cache: createPluginCache(),
+    isTrustedNpmPackage(spec: string) {
+      bundled ??= resolveBundledPluginSources({
+        env: options.stateDir
+          ? { ...(options.env ?? process.env), OPENCLAW_STATE_DIR: options.stateDir }
+          : options.env,
+      });
+      return Boolean(resolveOpenClawTrustedNpmPackageInstall(spec, bundled));
+    },
+  };
+}
+
 /** A null result confirms the installed ID. An unreadable identity remains unknown. */
 function managedPackageIdentityWarning(
   id: string,
   record: PluginInstallRecord,
   packageDir: string,
   name: unknown,
-  cache: PluginCache,
+  checks: ReturnType<typeof createManagedPackageChecks>,
 ): string | null | undefined {
   const npmName = typeof name === "string" ? name.trim() : undefined;
   if (npmName !== undefined) {
@@ -154,10 +175,13 @@ function managedPackageIdentityWarning(
       return terminalText`The install record for ${id} names npm package ${conflict}. The installed package is ${npmName}. ${NPM_PACKAGE_SOURCE_HINT}`;
     }
   }
-  const plugin = withPluginCache(cache, () => loadPluginManifest(packageDir));
+  const plugin = withPluginCache(checks.cache, () => loadPluginManifest(packageDir));
   if (!plugin.ok) {
     if (!npmName || validatePluginId(npmName) || pathMayExistSync(plugin.manifestPath)) {
       return undefined;
+    }
+    if (requiresNativeNpmPluginManifest(id, record, npmName, checks.isTrustedNpmPackage)) {
+      return terminalText`Managed npm package ${npmName} is missing openclaw.plugin.json. ${RESTORE_PACKAGE_HINT}`;
     }
     if (
       !matchesExpectedPluginId({ expectedPluginId: id, pluginId: npmName, npmPluginId: npmName })
@@ -182,7 +206,7 @@ async function readManagedPackageWarning(
   record: PluginInstallRecord,
   packageDir: string,
   managed: { packageName: string; projectRoot: string },
-  cache: PluginCache,
+  checks: ReturnType<typeof createManagedPackageChecks>,
 ): Promise<string | null | undefined> {
   const name = managed.packageName;
   let manifest: Record<string, unknown> | null = null;
@@ -194,20 +218,19 @@ async function readManagedPackageWarning(
     }
   }
   if (manifest) {
-    return managedPackageIdentityWarning(id, record, packageDir, manifest.name, cache);
+    return managedPackageIdentityWarning(id, record, packageDir, manifest.name, checks);
   }
   const conflict = conflictingRecordedNpmName(record, name);
   if (conflict) {
     return terminalText`The install record for ${id} names npm package ${conflict}. Its saved install path points to ${name}. ${NPM_PACKAGE_SOURCE_HINT}`;
   }
-  const restoreHint = "Restore the plugin from its saved source, then rerun Doctor.";
   if (pathMayExistSync(packageDir)) {
-    return terminalText`Managed npm package ${name} is missing package.json. ${restoreHint}`;
+    return terminalText`Managed npm package ${name} is missing package.json. ${RESTORE_PACKAGE_HINT}`;
   }
   const project = await readSafePackageManifest(managed.projectRoot).catch(() => null);
   const dependencies = asOptionalRecord(project?.dependencies);
   if (dependencies && Object.hasOwn(dependencies, name)) {
-    return terminalText`The install directory for managed npm package ${name} is missing. ${restoreHint}`;
+    return terminalText`The install directory for managed npm package ${name} is missing. ${RESTORE_PACKAGE_HINT}`;
   }
   return undefined;
 }
@@ -220,7 +243,7 @@ export async function collectManagedNpmPackageWarnings(
 ): Promise<string[]> {
   const npmDir = hostLinkNpmDir(options);
   const warnings = new Set<string>();
-  const cache = createPluginCache();
+  const checks = createManagedPackageChecks(options);
   for (const id of pluginIds) {
     const record = records[id];
     if (record?.source !== "npm" || !record.installPath) {
@@ -231,7 +254,7 @@ export async function collectManagedNpmPackageWarnings(
     if (!managed) {
       continue;
     }
-    const warning = await readManagedPackageWarning(id, record, packageDir, managed, cache);
+    const warning = await readManagedPackageWarning(id, record, packageDir, managed, checks);
     if (warning) {
       warnings.add(warning);
     }
@@ -431,7 +454,7 @@ export async function reconcileRegisteredOpenClawHostLinks(
     ? { ...(params.env ?? process.env), OPENCLAW_STATE_DIR: params.stateDir }
     : params.env;
 
-  let identityCache: PluginCache | undefined;
+  let checks: ReturnType<typeof createManagedPackageChecks> | undefined;
   let repaired = 0;
   const issues: OpenClawPeerLinkAuditIssue[] = [];
   for (const [pluginId, record] of Object.entries(params.installRecords).toSorted(
@@ -514,13 +537,13 @@ export async function reconcileRegisteredOpenClawHostLinks(
           continue;
         }
         // In a shared root, a healthy plugin's npm directory can differ from its ledger ID.
-        identityCache ??= createPluginCache();
+        checks ??= createManagedPackageChecks(params);
         const warning = await readManagedPackageWarning(
           pluginId,
           record,
           packageDir,
           managed,
-          identityCache,
+          checks,
         );
         if (warning === null) {
           continue;
@@ -624,7 +647,7 @@ export async function repairInstalledOpenClawHostLinks(
     const selected =
       params.managedNpmRoots && new Set(params.managedNpmRoots.map((root) => path.resolve(root)));
     const pending = params.deferredManagedPackageIds ?? new Set<string>();
-    const cache = createPluginCache();
+    const checks = createManagedPackageChecks(params);
     for (const [id, record] of Object.entries(records)) {
       if (record.source !== "npm" || !record.installPath?.trim()) {
         continue;
@@ -643,7 +666,7 @@ export async function repairInstalledOpenClawHostLinks(
         }
         continue;
       }
-      const warning = managedPackageIdentityWarning(id, record, dir, name, cache);
+      const warning = managedPackageIdentityWarning(id, record, dir, name, checks);
       if (warning !== undefined) {
         checkedManagedPluginIds.add(id);
       }

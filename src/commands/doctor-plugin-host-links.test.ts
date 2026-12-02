@@ -226,8 +226,8 @@ it.each(["isolated", "legacy"])(
           });
     const packageDir = path.join(project, "node_modules", name);
     makePlugin({ stateDir, packageDir, pluginId: "brave" });
+    writeJson(packageDir, { name, version: "2026.11.11" });
     writeJson(project, { private: true, dependencies: { [name]: "2026.11.11" } });
-    fs.unlinkSync(path.join(packageDir, "package.json"));
     fs.unlinkSync(path.join(packageDir, "openclaw.plugin.json"));
     fs.mkdirSync(path.join(stateDir, "extensions"));
 
@@ -245,6 +245,13 @@ it.each(["isolated", "legacy"])(
     expect(before?.brave?.shasum).toBe(record.shasum);
     expect(before?.brave?.integrity).toBeUndefined();
     const repair = () => maybeRepairPluginOpenClawHostLinks(doctorParams(stateDir, true));
+    expect(await repair()).toBe(false);
+    expect(note).toHaveBeenCalledExactlyOnceWith(
+      `OpenClaw host peer link warnings:\n- Managed npm package ${name} is missing openclaw.plugin.json. Restore the plugin from its saved source, then rerun Doctor.`,
+      "Plugin registry",
+    );
+    vi.mocked(note).mockClear();
+    fs.unlinkSync(path.join(packageDir, "package.json"));
     expect(await repair()).toBe(false);
     expect(note).toHaveBeenCalledExactlyOnceWith(
       `OpenClaw host peer link warnings:\n- Managed npm package ${name} is missing package.json. Restore the plugin from its saved source, then rerun Doctor.`,
