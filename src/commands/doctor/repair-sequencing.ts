@@ -20,7 +20,7 @@ import {
   loadPluginMetadataSnapshot,
   type PluginMetadataSnapshot,
 } from "../../plugins/plugin-metadata-snapshot.js";
-import { collectMissingManagedNpmPackageWarnings } from "../../plugins/plugin-peer-link.js";
+import { collectManagedNpmPackageWarnings } from "../../plugins/plugin-peer-link.js";
 import { repairMergedGatewayOwnerProfile } from "../../state/user-profiles-owner-migration.js";
 import { migrateLegacyTailscaleProfileIdentities } from "../../state/user-profiles-tailscale-migration.js";
 import {
@@ -199,10 +199,9 @@ export async function runDoctorRepairSequence(params: {
     env,
     prompter: { shouldRepair: true },
   });
-  const missingManagedPackageIds = new Set<string>();
+  const deferredManagedPackageIds = new Set<string>();
   const repairedPluginOpenClawHostLinks = await maybeRepairPluginOpenClawHostLinks({
-    missingManagedPackageIds,
-    managedPackageAdvisories: advisoryNotes,
+    deferredManagedPackageIds,
     env,
     prompter: { shouldRepair: true },
   });
@@ -261,13 +260,13 @@ export async function runDoctorRepairSequence(params: {
         : {}),
     }),
   );
-  if (missingManagedPackageIds.size > 0) {
-    const missing = await collectMissingManagedNpmPackageWarnings(
-      missingManagedPackageIds,
+  if (deferredManagedPackageIds.size > 0) {
+    const warnings = await collectManagedNpmPackageWarnings(
+      deferredManagedPackageIds,
       missingConfiguredPluginInstallRepair.records,
       { env },
     );
-    advisoryNotes.push(...missing.map(sanitizeForLog));
+    advisoryNotes.push(...warnings.map(sanitizeForLog));
   }
   const repairedPluginIds = missingConfiguredPluginInstallRepair.repairedPluginIds ?? [];
   if (

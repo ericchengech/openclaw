@@ -677,6 +677,20 @@ describe("plugin peer links", () => {
         name: "email",
         dependencies: { openclaw: "2026.7.1" },
       });
+      writeJson(path.join(packageDir, "openclaw.plugin.json"), {
+        id: "peer-plugin",
+        configSchema: { type: "object" },
+      });
+      await repairInstalledOpenClawHostLinks({
+        ...registered,
+        managedNpmRoots: [],
+        installRecords: { other: { source: "npm", installPath: packageDir } },
+        logger: { warn },
+      });
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        "Skipped registered plugin other: resolves to another plugin.",
+      );
+      expect(fs.lstatSync(linkPath).isDirectory()).toBe(true);
       const result = await reconcileRegisteredOpenClawHostLinks(registered);
 
       expect(result.repaired).toBe(1);

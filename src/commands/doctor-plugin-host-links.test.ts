@@ -8,6 +8,7 @@ import type { PluginInstallRecord } from "../config/types.plugins.js";
 import { resolvePluginNpmGenerationProjectDir } from "../plugins/install-paths.js";
 import * as installRecordsOwner from "../plugins/installed-plugin-index-records.js";
 import * as peerLinkTarget from "../plugins/plugin-peer-link-target.js";
+import { collectManagedNpmPackageWarnings } from "../plugins/plugin-peer-link.js";
 import { seedInstalledPluginIndex } from "../plugins/test-helpers/installed-plugin-index.js";
 import { writeManagedNpmPlugin } from "../plugins/test-helpers/managed-npm-plugin.js";
 import {
@@ -294,29 +295,45 @@ it("reports only new package advisories when the registry also needs repair", as
   const npm = path.join(stateDir, "npm");
   writeJson(npm, { dependencies: { [fish]: "1.0.0", "@scope/beta": "1.0.0" } });
   const fishRecord = { source: "npm", spec: fish, installPath: installed } as const;
+  const recoveredDir = writeManagedNpmPlugin({
+    stateDir,
+    packageName: "recovered",
+    pluginId: "previous-id",
+    version: "1.0.0",
+  });
   const records = {
     "fish-audio": fishRecord,
     unrelated: fishRecord,
+    recovered: { source: "npm", spec: "recovered", installPath: recoveredDir },
     alpha: {
       source: "npm",
       spec: "@scope/alpha@latest",
       installPath: path.join(npm, "node_modules/@scope/beta"),
     },
   } satisfies Record<string, PluginInstallRecord>;
-  const advisories: string[] = [];
+  const deferredManagedPackageIds = new Set<string>();
   await maybeRepairPluginOpenClawHostLinks({
     ...doctorParams(stateDir, true),
     installRecords: records,
-    managedPackageAdvisories: advisories,
+    deferredManagedPackageIds,
+  });
+  expect(note).not.toHaveBeenCalled();
+  writeJson(
+    recoveredDir,
+    { id: "recovered", configSchema: { type: "object" } },
+    "openclaw.plugin.json",
+  );
+  const advisories = await collectManagedNpmPackageWarnings(deferredManagedPackageIds, records, {
+    stateDir,
   });
   expect(advisories.toSorted()).toEqual([
     "The install record for alpha names npm package @scope/alpha. Its saved install path points to @scope/beta. Check which npm package should supply this plugin.",
     "The install record for unrelated points to a package with manifest ID fish-audio-speech.",
   ]);
-  expect(note).not.toHaveBeenCalled();
   await writeInstallRecords(stateDir, {
     email: { source: "clawhub", installPath: packageDir },
     ...records,
+    recovered: { ...records.recovered, spec: "@scope/previous-source" },
     newlyConflicting: fishRecord,
     previous: missing("previous"),
     additional: missing("additional"),
@@ -334,6 +351,10 @@ it("reports only new package advisories when the registry also needs repair", as
     .mocked(note)
     .mock.calls.map(([message]) => message)
     .join("\n");
+  const saved = await installRecordsOwner.readPersistedInstalledPluginIndexInstallRecordsAsync({
+    stateDir,
+  });
+  expect(saved?.recovered?.spec).toBe("recovered@1.0.0");
   expect(output.match(/The install record for [^ ]+/g)).toEqual([
     "The install record for newlyConflicting",
   ]);

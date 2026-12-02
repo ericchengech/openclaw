@@ -276,9 +276,9 @@ describe("doctor repair sequencing", () => {
       return { installRecords: {}, removedPluginIds: ["google-meet"] };
     });
     mocks.maybeRepairPluginOpenClawHostLinks.mockImplementation(
-      async ({ missingManagedPackageIds }: { missingManagedPackageIds: Set<string> }) => {
+      async ({ deferredManagedPackageIds }: { deferredManagedPackageIds: Set<string> }) => {
         for (const id of ids) {
-          missingManagedPackageIds.add(id);
+          deferredManagedPackageIds.add(id);
         }
         events.push("openclaw-peer-links");
         return true;

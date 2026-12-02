@@ -56,6 +56,7 @@ import {
   resolveDoctorPluginNpmRoots,
   listPluginOpenClawHostLinkIssues,
   maybeRepairPluginOpenClawHostLinks,
+  noteUnresolvedManagedPackageWarnings,
 } from "./doctor-plugin-host-links.js";
 import type { DoctorPrompter } from "./doctor-prompter.js";
 import {
@@ -454,7 +455,7 @@ async function maybeRepairStaleLocalBundledPluginInstallRecords(
 
 async function loadRepairedPluginInstallRecords(
   params: PluginRegistryDoctorRepairParams,
-  pluginIds: readonly string[],
+  pluginIds: Iterable<string>,
   baselineRecords?: Record<string, PluginInstallRecord>,
 ) {
   let records = baselineRecords ?? (await loadInstalledPluginIndexInstallRecords(params));
@@ -704,13 +705,8 @@ async function inspectOrRepairPluginRegistryState(
   const removedStaleLocalBundledPluginIds =
     await maybeRepairStaleLocalBundledPluginInstallRecords(params);
   await maybeRepairStaleManagedNpmInstallGenerations(params);
-  const repairedPluginOpenClawHostLinks = await maybeRepairPluginOpenClawHostLinks(params);
-  const stalePluginIdsToRemove = [
-    ...new Set([
-      ...(staleManagedNpmBundledPluginRepair?.removedPluginIds ?? []),
-      ...removedStaleLocalBundledPluginIds,
-    ]),
-  ];
+  const hostLinkParams = { ...params, deferredManagedPackageIds: new Set<string>() };
+  const repairedPluginOpenClawHostLinks = await maybeRepairPluginOpenClawHostLinks(hostLinkParams);
   if (!params.prompter.shouldRepair) {
     if (preflight.action === "migrate") {
       note(
@@ -726,7 +722,10 @@ async function inspectOrRepairPluginRegistryState(
 
   const installRecords = await loadRepairedPluginInstallRecords(
     params,
-    stalePluginIdsToRemove,
+    new Set([
+      ...(staleManagedNpmBundledPluginRepair?.removedPluginIds ?? []),
+      ...removedStaleLocalBundledPluginIds,
+    ]),
     staleManagedNpmBundledPluginRepair?.installRecords,
   );
   let index: InstalledPluginIndex;
@@ -744,6 +743,7 @@ async function inspectOrRepairPluginRegistryState(
   } else {
     index = await refreshPluginRegistry({ ...params, reason: "migration", installRecords });
   }
+  await noteUnresolvedManagedPackageWarnings(index.installRecords, hostLinkParams);
   const total = index.plugins.length;
   const enabled = index.plugins.filter((plugin) => plugin.enabled).length;
   note(
