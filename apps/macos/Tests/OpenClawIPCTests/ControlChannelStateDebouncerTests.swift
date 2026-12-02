@@ -387,19 +387,19 @@ struct ControlChannelGatewayMessageTests {
             launchdSnapshot: service)
 
         let expected = serviceHasPassword
-            ? "This gateway requires an auth token."
+            ? RemoteGatewayAuthIssue.tokenRequired.statusMessage
             : ControlChannel.storedGatewayTokenMessage
         #expect(message == expected)
     }
 
-    @Test func `local token_missing keeps the generic message when the app can read the token`() {
+    @Test func `local token_missing keeps recovery guidance for environment and plain tokens`() {
         let envRef: [String: Any] = ["source": "env", "provider": "default", "id": "OPENCLAW_GATEWAY_TOKEN"]
         for token in [envRef as Any, "plain-token" as Any] {
             let message = ControlChannel.friendlyGatewayMessage(
                 Self.tokenMissing,
                 configRoot: Self.localRoot(token: token))
 
-            #expect(message == "This gateway requires an auth token.")
+            #expect(message.contains("openclaw gateway auth-token --show"))
         }
     }
 

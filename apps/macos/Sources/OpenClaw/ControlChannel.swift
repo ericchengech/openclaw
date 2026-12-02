@@ -461,13 +461,13 @@ final class ControlChannel {
         let mode = ConnectionModeResolver.resolve(root: configRoot).mode
 
         if let authIssue = RemoteGatewayAuthIssue(error: error) {
-            if authIssue == .tokenRequired, mode == .local {
-                return GatewayEndpointStore.localTokenIsUnreadableSecretRef(
-                    root: configRoot,
-                    env: env,
-                    launchdSnapshot: launchdSnapshot())
-                    ? Self.storedGatewayTokenMessage
-                    : "\(authIssue.title)."
+            if authIssue == .tokenRequired, mode == .local,
+               GatewayEndpointStore.localTokenIsUnreadableSecretRef(
+                   root: configRoot,
+                   env: env,
+                   launchdSnapshot: launchdSnapshot())
+            {
+                return Self.storedGatewayTokenMessage
             }
             return authIssue.statusMessage
         }
