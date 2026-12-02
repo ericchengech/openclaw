@@ -1877,7 +1877,6 @@ src/plugins/plugin-native-resolution.ts
 src/plugins/plugin-native-root-lease.ts
 src/plugins/plugin-package-metadata-capture.ts
 src/plugins/plugin-peer-link-target.ts
-src/plugins/plugin-peer-link.ts
 src/plugins/plugin-policy-id.ts
 src/plugins/plugin-provider-request-policy.ts
 src/plugins/plugin-registry-comparison.ts

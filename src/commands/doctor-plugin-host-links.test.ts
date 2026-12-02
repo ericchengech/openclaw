@@ -23,7 +23,8 @@ import {
 } from "./doctor-plugin-registry.js";
 import { hermeticEnv } from "./doctor-plugin-registry.test-support.js";
 
-vi.mock("../../packages/terminal-core/src/note.js", () => ({
+vi.mock("../../packages/terminal-core/src/note.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../packages/terminal-core/src/note.js")>()),
   note: vi.fn(),
   noteCommandBlock: vi.fn(),
 }));

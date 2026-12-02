@@ -9,7 +9,7 @@ import {
   pluginNativeNamespaceMemberPath,
   pluginNativeNamespaceMemberRelativePath,
 } from "./plugin-native-namespace.js";
-import { openClawHostRootsMatch } from "./plugin-peer-link.js";
+import { openClawHostRootsMatch } from "./plugin-peer-link-target.js";
 import type {
   PluginNativeArtifactFact,
   PluginNativeNamespaceFact,

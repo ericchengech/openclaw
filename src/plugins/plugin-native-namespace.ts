@@ -8,7 +8,7 @@ import {
   createPluginDependencyResolver,
   resolvePluginModulePackageRoot,
 } from "./plugin-package-metadata-capture.js";
-import { openClawHostRootsMatch } from "./plugin-peer-link.js";
+import { openClawHostRootsMatch } from "./plugin-peer-link-target.js";
 import { collectPluginSafetyInspectedFiles } from "./plugin-safety-inspected-files.js";
 import type { PluginNativeNamespaceFact } from "./plugin-source-admission.types.js";
 import {

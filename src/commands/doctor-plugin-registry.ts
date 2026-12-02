@@ -41,7 +41,7 @@ import { resolveInstalledManifestRegistryIndexFingerprint } from "../plugins/man
 import { isExternallyDistributedPlugin } from "../plugins/official-external-plugin-catalog.js";
 import { createPluginCache, withPluginCache, retirePluginCache } from "../plugins/plugin-cache.js";
 import { withPluginLifecycleLease } from "../plugins/plugin-lifecycle-lease.js";
-import type { OpenClawPeerLinkAuditIssue } from "../plugins/plugin-peer-link.js";
+import type { OpenClawPeerLinkAuditIssue } from "../plugins/plugin-peer-link-target.js";
 import { refreshPluginRegistry } from "../plugins/plugin-registry-refresh.js";
 import { resolveControlPlaneRegistryParams } from "../plugins/plugin-registry-snapshot.js";
 import { groupPluginRecords as groupRecords } from "../plugins/record-groups.js";

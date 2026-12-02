@@ -1,19 +1,10 @@
 // Owns installed plugin host links and standalone build identity admission.
-import { lstatSync, statSync } from "node:fs";
 import path from "node:path";
 import { asOptionalRecord } from "@openclaw/normalization-core/record-coerce";
-import {
-  getEmbeddedStandaloneRuntimeRoot,
-  isStandaloneRuntimeExecutable,
-  readStandaloneRuntimeManifest,
-  readStandaloneRuntimeManifestForRoot,
-} from "../../cli-invocation.mjs";
 import { terminalText } from "../../packages/terminal-core/src/safe-text.js";
 import type { PluginInstallRecord } from "../config/types.plugins.js";
 import { resolveServingGitReleasePrefix } from "../infra/git-release-paths.js";
 import { resolveUserPath } from "../infra/home-dir.js";
-import { resolveOpenClawPackageRootSync } from "../infra/openclaw-root.js";
-import { sameFsObject } from "../infra/path-case.js";
 import { pathMayExistSync } from "../infra/path-existence.js";
 import { isPathInside } from "../infra/path-guards.js";
 import { resolveBundledPluginSources } from "./bundled-sources.js";
@@ -38,23 +29,19 @@ import {
   resolveRecordedRegistryNpmSpec,
   resolveTrustedSourceLinkedOfficialNpmInstall,
 } from "./official-external-install-records.js";
-import { safeRealpathSync } from "./path-safety.js";
 import { createPluginCache, withPluginCache } from "./plugin-cache.js";
 import {
+  auditOpenClawPeerDependencyLinkSync,
   linkOpenClawPeerDependency,
   readSafePackageManifest,
+  resolveOpenClawHostRoot,
   safeRealpath,
+  type OpenClawPeerLinkAuditIssue,
   type PluginPeerLinkLogger,
 } from "./plugin-peer-link-target.js";
 
 type RelinkManagedNpmRootResult = {
   repaired: number;
-};
-
-export type OpenClawPeerLinkAuditIssue = {
-  packageName: string;
-  packageDir: string;
-  reason: string;
 };
 
 type AuditManagedNpmRootResult = {
@@ -117,13 +104,6 @@ async function listManagedNpmRootPackageDirs(npmRoot: string): Promise<string[]>
   return packageDirs.toSorted((a, b) => a.localeCompare(b));
 }
 
-function managedPackageNameFromDir(params: { npmRoot: string; packageDir: string }): string {
-  return path
-    .relative(path.join(params.npmRoot, "node_modules"), params.packageDir)
-    .split(path.sep)
-    .join("/");
-}
-
 function hostLinkNpmDir(params: InstalledPluginIndexStoreOptions): string {
   return params.stateDir
     ? path.join(params.stateDir, "npm")
@@ -141,7 +121,7 @@ function createManagedPackageChecks(options: InstalledPluginIndexStoreOptions) {
   let bundled: ReturnType<typeof resolveBundledPluginSources> | undefined;
   return {
     cache: createPluginCache(),
-    isTrustedNpmPackage(spec: string) {
+    isTrustedNpmPackage: (spec: string) => {
       bundled ??= resolveBundledPluginSources({
         env: options.stateDir
           ? { ...(options.env ?? process.env), OPENCLAW_STATE_DIR: options.stateDir }
@@ -257,126 +237,6 @@ export async function collectManagedNpmPackageWarnings(
   return Array.from(warnings, (message) =>
     message.replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029"),
   );
-}
-
-function resolveOpenClawHostRoot(): string | null {
-  const embeddedRoot = getEmbeddedStandaloneRuntimeRoot();
-  if (embeddedRoot) {
-    return safeRealpathSync(embeddedRoot) ?? embeddedRoot;
-  }
-  const manifest = readStandaloneRuntimeManifest();
-  return manifest
-    ? path.resolve(path.dirname(process.execPath), manifest.runtime.path)
-    : resolveOpenClawPackageRootSync({
-        argv1: process.argv[1],
-        moduleUrl: import.meta.url,
-        cwd: process.cwd(),
-      });
-}
-
-/** Loose installs select a path; relocated standalone copies select the same immutable build. */
-export function openClawHostRootsMatch(currentRoot: string, expectedRoot: string): boolean {
-  const current = safeRealpathSync(currentRoot);
-  const expected = safeRealpathSync(expectedRoot);
-  if (!current || !expected) {
-    return false;
-  }
-  if (current === expected) {
-    return true;
-  }
-  try {
-    // Windows realpath keeps each junction's or launcher's spelling of one directory.
-    // Number inodes round on Windows, and libuv reports 0 when it cannot open a path.
-    const currentIdentity = statSync(current, { bigint: true });
-    if (
-      currentIdentity.ino !== 0n &&
-      sameFsObject(currentIdentity, statSync(expected, { bigint: true }))
-    ) {
-      return true;
-    }
-    const left = readStandaloneRuntimeManifestForRoot(current);
-    const right = readStandaloneRuntimeManifestForRoot(expected);
-    // Version alone also matches upgrades; require the packaged code and sidecar identities.
-    return Boolean(
-      left?.openclaw.commit &&
-      left.executable.sha256 &&
-      left.runtime.sha256 &&
-      right &&
-      left.openclaw.commit === right.openclaw.commit &&
-      left.openclaw.version === right.openclaw.version &&
-      left.executable.sha256 === right.executable.sha256 &&
-      left.runtime.sha256 === right.runtime.sha256,
-    );
-  } catch {
-    // Invalid or absent peer identity never widens the existing path admission.
-    return false;
-  }
-}
-
-function auditOpenClawPeerDependency(params: {
-  hostRoot: string;
-  packageDir: string;
-  npmRoot?: string;
-  packageName?: string;
-}): OpenClawPeerLinkAuditIssue | null {
-  const packageName =
-    params.packageName ??
-    (params.npmRoot
-      ? managedPackageNameFromDir({
-          npmRoot: params.npmRoot,
-          packageDir: params.packageDir,
-        })
-      : path.basename(params.packageDir));
-  const issue = (reason: string): OpenClawPeerLinkAuditIssue => ({
-    packageName,
-    packageDir: params.packageDir,
-    reason: isStandaloneRuntimeExecutable()
-      ? reason + ". Run `openclaw doctor --fix` with the selected runtime, then restart the Gateway"
-      : reason,
-  });
-  const nodeModulesDir = path.join(params.packageDir, "node_modules");
-  try {
-    const existing = lstatSync(nodeModulesDir);
-    if (!existing.isDirectory() || existing.isSymbolicLink()) {
-      return issue(`${nodeModulesDir} is not a real directory`);
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return issue(`missing ${path.join(nodeModulesDir, "openclaw")}`);
-    }
-    throw error;
-  }
-
-  const linkPath = path.join(nodeModulesDir, "openclaw");
-  const currentTarget = safeRealpathSync(linkPath);
-  if (!currentTarget) {
-    return issue(`missing ${linkPath}`);
-  }
-  const expectedTarget = safeRealpathSync(params.hostRoot) ?? params.hostRoot;
-  if (!openClawHostRootsMatch(currentTarget, expectedTarget)) {
-    return issue(`${linkPath} points to ${currentTarget} instead of ${expectedTarget}`);
-  }
-  return null;
-}
-
-export function auditOpenClawPeerDependencyLinkSync(params: {
-  packageDir: string;
-  packageName?: string;
-}): OpenClawPeerLinkAuditIssue | null {
-  const packageName = params.packageName ?? path.basename(params.packageDir);
-  const hostRoot = resolveOpenClawHostRoot();
-  if (!hostRoot) {
-    return {
-      packageName,
-      packageDir: params.packageDir,
-      reason: "could not locate openclaw package root",
-    };
-  }
-  return auditOpenClawPeerDependency({
-    hostRoot,
-    packageDir: params.packageDir,
-    packageName,
-  });
 }
 
 export async function auditOpenClawPeerDependencyLink(
@@ -747,11 +607,11 @@ export async function auditOpenClawPeerDependenciesInManagedNpmRoot(params: {
     if (!openClawLinkDependencies) {
       continue;
     }
-    const issue = auditOpenClawPeerDependency({
-      hostRoot,
-      npmRoot: params.npmRoot,
-      packageDir,
-    });
+    const packageName = path
+      .relative(path.join(params.npmRoot, "node_modules"), packageDir)
+      .split(path.sep)
+      .join("/");
+    const issue = auditOpenClawPeerDependencyLinkSync({ packageDir, packageName }, hostRoot);
     if (issue) {
       issues.push(issue);
     }

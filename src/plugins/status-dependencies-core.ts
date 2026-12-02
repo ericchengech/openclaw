@@ -4,7 +4,7 @@ import path from "node:path";
 import { readRootJsonObjectSync } from "../infra/json-files.js";
 import type { PluginDiagnostic } from "./manifest-types.js";
 import { isPathInside, safeRealpathSync } from "./path-safety.js";
-import { auditOpenClawPeerDependencyLinkSync } from "./plugin-peer-link.js";
+import { auditOpenClawPeerDependencyLinkSync } from "./plugin-peer-link-target.js";
 import type {
   PluginDependencyEntry,
   PluginDependencySpecMap,

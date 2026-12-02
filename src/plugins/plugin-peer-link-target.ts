@@ -1,10 +1,24 @@
 // Owns peer file inspection and mutation after the install ledger admits a package.
-import type { BigIntStats, Stats } from "node:fs";
+import { lstatSync, statSync, type BigIntStats, type Stats } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import {
+  getEmbeddedStandaloneRuntimeRoot,
+  isStandaloneRuntimeExecutable,
+  readStandaloneRuntimeManifest,
+  readStandaloneRuntimeManifestForRoot,
+} from "../../cli-invocation.mjs";
 import { hasErrnoCode, ignoreMissingPath } from "../infra/errno.js";
 import { readRootJsonObjectSync } from "../infra/json-files.js";
+import { resolveOpenClawPackageRootSync } from "../infra/openclaw-root.js";
 import { sameFsObject } from "../infra/path-case.js";
+import { safeRealpathSync } from "./path-safety.js";
+
+export type OpenClawPeerLinkAuditIssue = {
+  packageName: string;
+  packageDir: string;
+  reason: string;
+};
 
 export type PluginPeerLinkLogger = {
   info?: (message: string) => void;
@@ -46,6 +60,105 @@ export async function safeRealpath(filePath: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+export function resolveOpenClawHostRoot(): string | null {
+  const embeddedRoot = getEmbeddedStandaloneRuntimeRoot();
+  if (embeddedRoot) {
+    return safeRealpathSync(embeddedRoot) ?? embeddedRoot;
+  }
+  const manifest = readStandaloneRuntimeManifest();
+  return manifest
+    ? path.resolve(path.dirname(process.execPath), manifest.runtime.path)
+    : resolveOpenClawPackageRootSync({
+        argv1: process.argv[1],
+        moduleUrl: import.meta.url,
+        cwd: process.cwd(),
+      });
+}
+
+/** Loose installs select a path; relocated standalone copies select the same immutable build. */
+export function openClawHostRootsMatch(currentRoot: string, expectedRoot: string): boolean {
+  const current = safeRealpathSync(currentRoot);
+  const expected = safeRealpathSync(expectedRoot);
+  if (!current || !expected) {
+    return false;
+  }
+  if (current === expected) {
+    return true;
+  }
+  try {
+    // Windows realpath keeps each junction's or launcher's spelling of one directory.
+    // Number inodes round on Windows, and libuv reports 0 when it cannot open a path.
+    const currentIdentity = statSync(current, { bigint: true });
+    if (
+      currentIdentity.ino !== 0n &&
+      sameFsObject(currentIdentity, statSync(expected, { bigint: true }))
+    ) {
+      return true;
+    }
+    const left = readStandaloneRuntimeManifestForRoot(current);
+    const right = readStandaloneRuntimeManifestForRoot(expected);
+    // Version alone also matches upgrades; require the packaged code and sidecar identities.
+    return Boolean(
+      left?.openclaw.commit &&
+      left.executable.sha256 &&
+      left.runtime.sha256 &&
+      right &&
+      left.openclaw.commit === right.openclaw.commit &&
+      left.openclaw.version === right.openclaw.version &&
+      left.executable.sha256 === right.executable.sha256 &&
+      left.runtime.sha256 === right.runtime.sha256,
+    );
+  } catch {
+    // Invalid or absent peer identity never widens the existing path admission.
+    return false;
+  }
+}
+
+/** Inspect a single plugin link. Batch callers reuse the host root they already resolved. */
+export function auditOpenClawPeerDependencyLinkSync(
+  params: { packageDir: string; packageName?: string },
+  hostRoot = resolveOpenClawHostRoot(),
+): OpenClawPeerLinkAuditIssue | null {
+  const packageName = params.packageName ?? path.basename(params.packageDir);
+  if (!hostRoot) {
+    return {
+      packageName,
+      packageDir: params.packageDir,
+      reason: "could not locate openclaw package root",
+    };
+  }
+  const issue = (reason: string): OpenClawPeerLinkAuditIssue => ({
+    packageName,
+    packageDir: params.packageDir,
+    reason: isStandaloneRuntimeExecutable()
+      ? reason + ". Run `openclaw doctor --fix` with the selected runtime, then restart the Gateway"
+      : reason,
+  });
+  const nodeModulesDir = path.join(params.packageDir, "node_modules");
+  try {
+    const existing = lstatSync(nodeModulesDir);
+    if (!existing.isDirectory() || existing.isSymbolicLink()) {
+      return issue(`${nodeModulesDir} is not a real directory`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return issue(`missing ${path.join(nodeModulesDir, "openclaw")}`);
+    }
+    throw error;
+  }
+
+  const linkPath = path.join(nodeModulesDir, "openclaw");
+  const currentTarget = safeRealpathSync(linkPath);
+  if (!currentTarget) {
+    return issue(`missing ${linkPath}`);
+  }
+  const expectedTarget = safeRealpathSync(hostRoot) ?? hostRoot;
+  if (!openClawHostRootsMatch(currentTarget, expectedTarget)) {
+    return issue(`${linkPath} points to ${currentTarget} instead of ${expectedTarget}`);
+  }
+  return null;
 }
 
 async function ensureRealNodeModulesDir(params: {

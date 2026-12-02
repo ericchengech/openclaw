@@ -13,10 +13,10 @@ import {
 } from "../infra/update-run-recovery-store.js";
 import { observeMainThreadFs } from "../test-utils/main-thread-fs-spies.test-support.js";
 import { safeRealpathSync } from "./path-safety.js";
+import { auditOpenClawPeerDependencyLinkSync } from "./plugin-peer-link-target.js";
 import {
   auditDeclaredOpenClawHostDependency,
   auditOpenClawPeerDependenciesInManagedNpmRoot,
-  auditOpenClawPeerDependencyLinkSync,
   linkOpenClawPeerDependencies,
   reconcileRegisteredOpenClawHostLinks,
   relinkOpenClawPeerDependenciesInManagedNpmRoot,
