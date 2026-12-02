@@ -82,7 +82,23 @@ export async function resolvePrivateCommandRouteTargets(params: {
       if (!capabilities.enabled || !capabilities.supportsApproverDmSurface) {
         continue;
       }
-      const resolvedTargets = await native.resolveApproverDmTargets(approvalContext());
+      const resolvedTargets = [...(await native.resolveApproverDmTargets(approvalContext()))];
+      // A command owner's explicit destination is independent of whether this account
+      // may receive the originating approval. Preserve that approval's source binding.
+      for (const owner of commandParams.cfg.commands?.ownerAllowFrom ?? []) {
+        const selector = parseAccountQualifiedCommandOwner(String(owner));
+        if (selector?.channelId !== candidate.channel || selector.accountId !== accountId) {
+          continue;
+        }
+        const direct = candidate.plugin.messaging?.resolveDirectTarget?.({
+          cfg: commandParams.cfg,
+          accountId,
+          senderId: selector.senderId,
+        });
+        if (direct?.kind === "direct") {
+          resolvedTargets.push({ to: direct.to });
+        }
+      }
       for (const target of resolvedTargets) {
         targets.push({
           channel: candidate.channel,
