@@ -3947,7 +3947,6 @@ extension NodeAppModel {
                problem != self.gatewayPreconnectProblem?.problem
             {
                 self.lastGatewayProblem = nil
-                LiveActivityManager.shared.handleReconnect()
             }
         }
         if self.connection.isPaused {
@@ -4013,7 +4012,6 @@ extension NodeAppModel {
         // The failure belongs to a target that has not committed, so no session phase changes.
         self.lastGatewayProblem = problem
         self.setGatewayConnectionProgress(nil)
-        self.showGatewayConnectionProblemAttention(problem)
     }
 
     func cancelGatewayPreconnectVerification() {
@@ -4042,7 +4040,6 @@ extension NodeAppModel {
     {
         guard self.apply(.failed(problem), to: .node, route: route) else { return }
         self.lastGatewayProblem = problem
-        self.showGatewayConnectionProblemAttention(problem)
     }
 
     func applyOperatorGatewayConnectionProblem(
@@ -4054,18 +4051,6 @@ extension NodeAppModel {
             host: self.activeGatewayConnectConfig?.url.host)
         guard self.apply(.failed(problem), to: .operator, route: route) else { return }
         self.lastGatewayProblem = problem
-        self.showGatewayConnectionProblemAttention(problem)
-    }
-
-    private func showGatewayConnectionProblemAttention(_ problem: GatewayConnectionProblem) {
-        if problem.needsPairingApproval || problem.pauseReconnect {
-            LiveActivityManager.shared.showAttention(
-                statusText: problem.needsPairingApproval
-                    ? String(localized: "Approval needed")
-                    : String(localized: "Action required"),
-                agentName: self.activeAgentName,
-                sessionKey: self.mainSessionKey)
-        }
     }
 
     private func shouldStartOperatorGatewayLoop(
@@ -4568,7 +4553,6 @@ extension NodeAppModel {
             self.autoConnectEnabledGeneration = self.gatewayConnectGeneration
             UserDefaults.standard.set(true, forKey: "gateway.autoconnect")
         }
-        LiveActivityManager.shared.handleReconnect()
         guard self.isCurrentGatewayRoute(generation: routeGeneration, stableID: stableID) else { return }
         let requiresForegroundSignIn = self.activeGatewayConnectConfig?.ingressAuthorization != nil
         ShareGatewayRelaySettings.saveConfig(ShareGatewayRelayConfig(
@@ -4682,7 +4666,7 @@ extension NodeAppModel {
                                 guard self.apply(.dropped, to: .operator, route: (routeGeneration, stableID))
                                 else { return }
                                 self.talkMode.updateGatewayConnected(false)
-                                LiveActivityManager.shared.endActivity(reason: "operator_disconnected")
+                                // The Live Activity turns to "No updates since …" until the Gateway is back.
                             }
                             GatewayDiagnostics.log("operator gateway disconnected reason=\(reason)")
                             await MainActor.run {
@@ -4951,10 +4935,6 @@ extension NodeAppModel {
                 }
                 if !self.isLocalGatewayFixtureEnabled {
                     self.apply(.attemptStarted, to: .node, route: (routeGeneration, stableID))
-                    LiveActivityManager.shared.showConnecting(
-                        reconnect: self.connection.node == .connecting(reconnect: true),
-                        agentName: self.activeAgentName,
-                        sessionKey: self.mainSessionKey)
                 }
                 let epochMs = Int(Date().timeIntervalSince1970 * 1000)
                 let reconnectAuth = self.currentGatewayReconnectAuth(fallback: config)
@@ -5189,8 +5169,10 @@ extension NodeAppModel {
             scopesAreExplicit: forceExplicitScopes,
             caps: [
                 OpenClawGatewayClientCapability.agentKind,
+                OpenClawGatewayClientCapability.approvals,
                 OpenClawGatewayClientCapability.inlineWidgets,
                 OpenClawGatewayClientCapability.modelSelectionPolicy,
+                GatewayServerCapability.sessionScopedStreamDeltas.rawValue,
                 OpenClawGatewayClientCapability.ultrafast,
             ],
             commands: [],
@@ -8241,10 +8223,9 @@ extension NodeAppModel {
         else {
             return nil
         }
-        var prompt: ExecApprovalPrompt
-        switch snapshot.presentation {
+        var prompt = switch snapshot.presentation {
         case let .exec(presentation):
-            prompt = ExecApprovalPrompt(
+            ExecApprovalPrompt(
                 id: snapshot.id,
                 kind: presentation.kind,
                 gatewayStableID: gatewayStableID,
@@ -8257,7 +8238,7 @@ extension NodeAppModel {
                 agentId: self.approvalPresentationString(presentation.agentid),
                 expiresAtMs: Int64(snapshot.expiresatms))
         case let .plugin(presentation):
-            prompt = ExecApprovalPrompt(
+            ExecApprovalPrompt(
                 id: snapshot.id,
                 kind: presentation.kind,
                 gatewayStableID: gatewayStableID,
@@ -8270,14 +8251,12 @@ extension NodeAppModel {
                 toolName: self.approvalPresentationString(presentation.toolname),
                 pluginSeverity: presentation.severity.rawValue)
         case let .systemAgent(presentation):
-            guard self.isValidOptionalApprovalPresentationString(presentation.agentid)
-            else { return nil }
-            prompt = ExecApprovalPrompt(
+            ExecApprovalPrompt(
                 id: snapshot.id,
                 kind: presentation.kind,
                 gatewayStableID: gatewayStableID,
                 commandText: presentation.title,
-                allowedDecisions: [],
+                allowedDecisions: presentation.alloweddecisions.compactMap { $0.value as? String },
                 agentId: self.approvalPresentationString(presentation.agentid),
                 expiresAtMs: Int64(snapshot.expiresatms),
                 descriptionText: presentation.description)
@@ -8319,7 +8298,8 @@ extension NodeAppModel {
         let decisions = input.allowedDecisions
         guard decisions.count == Set(decisions).count,
               decisions.allSatisfy({ ApprovalDecision(rawValue: $0) != nil }),
-              kind == .systemAgent ? decisions.isEmpty : decisions.contains(ApprovalDecision.deny.rawValue)
+              kind == .systemAgent ? decisions == ["allow-once", "deny"] : decisions
+                  .contains(ApprovalDecision.deny.rawValue)
         else {
             return nil
         }
@@ -8375,9 +8355,14 @@ extension NodeAppModel {
             decisions = value.alloweddecisions
             nonEmptyFields = [value.pluginid, value.toolname, value.agentid]
         case let .systemAgent(value):
-            return value.kind == ApprovalKind.systemAgent.rawValue &&
-                self.trimmedOrNil(value.title) != nil &&
-                self.trimmedOrNil(value.description) != nil ? .systemAgent : nil
+            // The generated Swift tuple is [AnyCodable]; the wire contract is exactly allow-once, deny.
+            guard value.kind == ApprovalKind.systemAgent.rawValue,
+                  value.alloweddecisions.map({ $0.value as? String }) == ["allow-once", "deny"],
+                  self.trimmedOrNil(value.title) != nil, self.trimmedOrNil(value.description) != nil,
+                  self.isValidOptionalApprovalPresentationString(value.agentid),
+                  terminalDecision.map({ ["allow-once", "deny"].contains($0) }) != false
+            else { return nil }
+            return .systemAgent
         }
         let rawDecisions = decisions.map(\.rawValue)
         guard rawDecisions.count == Set(rawDecisions).count,
@@ -8472,7 +8457,8 @@ extension NodeAppModel {
 
     private static func execApprovalTerminalText(
         _ terminal: ExecApprovalTerminalResult,
-        alreadyResolved: Bool) -> String
+        alreadyResolved: Bool,
+        decisionInProgress: Bool = true) -> String
     {
         let prefix = alreadyResolved ? "This approval was already" : "Approval"
         switch terminal.verdict {
@@ -8485,7 +8471,8 @@ extension NodeAppModel {
         case .decided(.deny):
             return "\(prefix) denied."
         case .expired:
-            return "Approval expired before this decision was applied."
+            return terminal.kind == .systemAgent && !decisionInProgress
+                ? "This approval has expired." : "Approval expired before this decision was applied."
         case .cancelled:
             return "Approval was cancelled before this decision was applied."
         case .resolvedUnknown:
@@ -8753,6 +8740,12 @@ extension NodeAppModel {
         self.clearPendingExecApprovalPromptIfMatches(approvalId)
     }
 
+    func systemApprovalReviewItem(for prompt: ExecApprovalPrompt) -> ExecApprovalInboxItem? {
+        guard prompt.kind == ApprovalKind.systemAgent.rawValue, self.hasOperatorAdminScope,
+              self.currentApprovalSource(for: prompt) != nil else { return nil }
+        return self.pendingExecApprovalInboxItems.first { $0.prompt == prompt }
+    }
+
     func resolveSessionApproval(_ item: ExecApprovalInboxItem, decision: ApprovalDecision) async {
         // The global review selection may change before the tap's task starts.
         guard self.currentApprovalSource(for: item.prompt) != nil,
@@ -8762,15 +8755,20 @@ extension NodeAppModel {
             self.presentPendingExecApprovalFromInbox(item.id)
         }
         guard Self.execApprovalInboxKey(self.pendingExecApprovalPrompt) == item.id else { return }
-        await self.resolvePendingExecApprovalPrompt(decision: decision.rawValue)
+        await self.resolvePendingExecApprovalPrompt(decision: decision.rawValue, reviewedPrompt: item.prompt)
     }
 
-    func resolvePendingExecApprovalPrompt(decision: String) async {
+    func resolvePendingExecApprovalPrompt(decision: String, reviewedPrompt: ExecApprovalPrompt? = nil) async {
         guard let prompt = pendingExecApprovalPrompt else { return }
         guard self.pendingExecApprovalPromptResolvedText == nil else { return }
         guard self.isExecApprovalPromptCurrent(prompt) else {
             self.dismissPendingExecApprovalPrompt()
             return
+        }
+        let systemReview = prompt.kind == ApprovalKind.systemAgent.rawValue
+        if systemReview {
+            guard let reviewedPrompt,
+                  self.systemApprovalReviewItem(for: reviewedPrompt)?.prompt == prompt else { return }
         }
         guard prompt.allowedDecisions.contains(decision) else { return }
         guard let resolutionAttempt = self.beginExecApprovalResolutionAttempt(
@@ -8786,6 +8784,7 @@ extension NodeAppModel {
             approvalKind: prompt.kind,
             decision: decision,
             expectedGatewayStableID: prompt.gatewayStableID,
+            systemReviewGeneration: systemReview ? reviewedPrompt?.attentionSource?.authorityGeneration : nil,
             resolutionAttempt: resolutionAttempt)
         if case let .uncertain(message) = outcome {
             // A gateway switch invalidates this attempt mid-flight, but a lost write
@@ -8818,6 +8817,7 @@ extension NodeAppModel {
         decision: String,
         expectedGatewayStableID: String,
         sourceReason: String? = nil,
+        systemReviewGeneration: UInt64? = nil,
         resolutionAttempt: ExecApprovalResolutionAttempt) async -> ExecApprovalResolutionOutcome
     {
         guard let approvalID = ExecApprovalIdentifier.exact(approvalId) else {
@@ -8826,7 +8826,7 @@ extension NodeAppModel {
         let rawApprovalKind = approvalKind ?? ""
         let resolutionReason = Self.trimmedOrNil(sourceReason) ?? "direct"
         guard let approvalKind = ApprovalKind(rawValue: rawApprovalKind),
-              approvalKind == .exec || approvalKind == .plugin,
+              approvalKind != .systemAgent || systemReviewGeneration == self.operatorAuthorityGeneration,
               let approvalDecision = ApprovalDecision(rawValue: decision)
         else {
             return .failed(message: "Invalid approval request.")
@@ -8850,8 +8850,12 @@ extension NodeAppModel {
         }
         #endif
 
-        guard let context = await self.operatorRouteForExecApproval(sourceReason: resolutionReason),
-              GatewayStableIdentifier.matches(context.gatewayStableID, expectedGatewayStableID)
+        let sameReviewConnection: @MainActor @Sendable () -> Bool = {
+            systemReviewGeneration == nil || systemReviewGeneration == self.operatorAuthorityGeneration
+        }
+        guard let context = await self.operatorRouteForExecApproval(
+            sourceReason: resolutionReason, shouldContinue: sameReviewConnection),
+            GatewayStableIdentifier.matches(context.gatewayStableID, expectedGatewayStableID)
         else {
             self.execApprovalNotificationLogger.error(
                 "Exec approval action failed id=\(approvalID, privacy: .public): operator not connected")
@@ -8861,7 +8865,7 @@ extension NodeAppModel {
         let rpcFamily = await self.execApprovalRPCFamily(route: context.route)
         guard await self.isCurrentGatewaySessionRoute(
             context,
-            shouldContinue: { true })
+            shouldContinue: sameReviewConnection)
         else {
             return .failed(message: "The gateway operator route changed before the approval response was applied.")
         }
@@ -9145,7 +9149,10 @@ extension NodeAppModel {
         self.markPendingExecApprovalTerminal(
             approvalId: terminal.id,
             outcome: ExecApprovalOutcome(
-                text: Self.execApprovalTerminalText(terminal, alreadyResolved: source == .anotherReviewer),
+                text: Self.execApprovalTerminalText(
+                    terminal,
+                    alreadyResolved: source == .anotherReviewer,
+                    decisionInProgress: self.pendingExecApprovalPromptResolving),
                 tone: tone))
     }
 
