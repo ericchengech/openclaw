@@ -42,8 +42,8 @@ enum GatewayConnectionTone: Equatable {
 
 @MainActor
 struct LocalGatewayConnectionPresentation {
-    static let credentialHelpURL = URL(string: "https://github.com/openclaw/openclaw/issues/141413")!
-    static let credentialHelpTitle = String(localized: "View known Gateway issue")
+    static let credentialHelpURL = URL(string: "https://docs.openclaw.ai/platforms/mac/bundled-gateway#local-authentication")!
+    static let credentialHelpTitle = String(localized: "Learn more")
 
     struct CredentialIssue {
         let message: String

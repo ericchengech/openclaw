@@ -14,7 +14,7 @@ struct LocalGatewayConnectionPresentationTests {
         #expect(presentation.readinessFailure == readiness)
         #expect(presentation.credentialIssue?.message == credentialMessage)
         #expect(presentation.credentialIssue?.helpURL.absoluteString ==
-            "https://github.com/openclaw/openclaw/issues/141413")
+            "https://docs.openclaw.ai/platforms/mac/bundled-gateway#local-authentication")
         #expect(presentation.duplicatesCredentialIssue(credentialMessage))
         #expect(!presentation.duplicatesCredentialIssue("Channel probe timed out"))
         #expect(!presentation.offersDashboardSettings)
