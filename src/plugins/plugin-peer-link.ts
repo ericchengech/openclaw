@@ -22,6 +22,7 @@ import {
   resolveDefaultPluginNpmDir,
   resolvePluginInstallDir,
   resolveRegisteredGitCheckout,
+  validatePluginId,
 } from "./install-paths.js";
 import type { InstalledPluginIndexStoreOptions } from "./installed-plugin-index-store-path.js";
 import {
@@ -123,6 +124,8 @@ function hostLinkNpmDir(params: InstalledPluginIndexStoreOptions): string {
     : resolveDefaultPluginNpmDir(params.env);
 }
 
+const NPM_PACKAGE_SOURCE_HINT = "Check which npm package should supply this plugin.";
+
 function conflictingRecordedNpmName(record: PluginInstallRecord, packageName: string) {
   if (record.resolvedName && record.resolvedName !== packageName) {
     return record.resolvedName;
@@ -144,30 +147,31 @@ function managedPackageIdentityWarning(
   name: unknown,
   cache: PluginCache,
 ): string | null | undefined {
-  if (typeof name === "string") {
-    const conflict = conflictingRecordedNpmName(record, name);
+  const npmName = typeof name === "string" ? name.trim() : undefined;
+  if (npmName !== undefined) {
+    const conflict = conflictingRecordedNpmName(record, npmName);
     if (conflict) {
-      return terminalText`The install record for ${id} names npm package ${conflict}. The installed package is ${name}. Check which npm package should supply this plugin.`;
+      return terminalText`The install record for ${id} names npm package ${conflict}. The installed package is ${npmName}. ${NPM_PACKAGE_SOURCE_HINT}`;
     }
   }
   const plugin = withPluginCache(cache, () => loadPluginManifest(packageDir));
   if (!plugin.ok) {
-    if (
-      typeof name === "string" &&
-      matchesExpectedPluginId({ expectedPluginId: id, pluginId: name, npmPluginId: name }) &&
-      !pathMayExistSync(plugin.manifestPath)
-    ) {
-      return null;
+    if (!npmName || validatePluginId(npmName) || pathMayExistSync(plugin.manifestPath)) {
+      return undefined;
     }
-    return undefined;
+    if (
+      !matchesExpectedPluginId({ expectedPluginId: id, pluginId: npmName, npmPluginId: npmName })
+    ) {
+      return terminalText`The install record for ${id} points to npm package ${npmName}, which uses its name as the plugin ID. ${NPM_PACKAGE_SOURCE_HINT}`;
+    }
+    return null;
   }
   if (plugin.manifest.id !== id) {
     const replacement =
-      typeof name === "string" &&
-      name &&
+      npmName &&
       resolveTrustedSourceLinkedOfficialNpmInstall({ pluginId: id, record })?.replacementPluginId;
     if (plugin.manifest.id !== replacement) {
-      return terminalText`The install record for ${id} points to a package with manifest ID ${plugin.manifest.id}.`;
+      return terminalText`The install record for ${id} points to a package with manifest ID ${plugin.manifest.id}. ${NPM_PACKAGE_SOURCE_HINT}`;
     }
   }
   return null;
@@ -194,7 +198,7 @@ async function readManagedPackageWarning(
   }
   const conflict = conflictingRecordedNpmName(record, name);
   if (conflict) {
-    return terminalText`The install record for ${id} names npm package ${conflict}. Its saved install path points to ${name}. Check which npm package should supply this plugin.`;
+    return terminalText`The install record for ${id} names npm package ${conflict}. Its saved install path points to ${name}. ${NPM_PACKAGE_SOURCE_HINT}`;
   }
   const restoreHint = "Restore the plugin from its saved source, then rerun Doctor.";
   if (pathMayExistSync(packageDir)) {

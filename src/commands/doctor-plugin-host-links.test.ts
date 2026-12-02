@@ -135,10 +135,9 @@ it("audits and repairs only the selected managed npm generations", async () => {
     .mocked(note)
     .mock.calls.map(([message]) => message)
     .join("\n");
-  expect(notes.match(/The install record for collision .+/g)).toEqual([
-    "The install record for collision points to a package with manifest ID first.",
-    "The install record for collision points to a package with manifest ID first.",
-  ]);
+  const collision =
+    "The install record for collision points to a package with manifest ID first. Check which npm package should supply this plugin.";
+  expect(notes.match(/The install record for collision .+/g)).toEqual([collision, collision]);
   expect(notes).not.toContain("Skipped registered plugin");
   expect(
     syncReads.mock.calls.some(([dir]) => String(dir) === path.join(stateDir, "npm", "projects")),
@@ -160,6 +159,37 @@ it("audits and repairs only the selected managed npm generations", async () => {
       ),
     ).toBe(false);
   }
+});
+
+it("uses the npm name as the plugin ID when the native manifest is absent", async () => {
+  const stateDir = tempDirs.make("openclaw-npm-id-");
+  const name = "@fixture/beta";
+  const packageDir = writeManagedNpmPlugin({
+    stateDir,
+    packageName: name,
+    pluginId: "beta",
+    version: "1.0.0",
+  });
+  const nativeManifest = path.join(packageDir, "openclaw.plugin.json");
+  fs.unlinkSync(nativeManifest);
+  const record = { source: "npm", installPath: packageDir } as const;
+  const records = { alpha: record, beta: record, gamma: { ...record, resolvedName: name } };
+  const deferredManagedPackageIds = new Set<string>();
+  await maybeRepairPluginOpenClawHostLinks({
+    ...doctorParams(stateDir, true),
+    installRecords: records,
+    deferredManagedPackageIds,
+  });
+  const warnings = () =>
+    collectManagedNpmPackageWarnings(deferredManagedPackageIds, records, { stateDir });
+  expect(await warnings()).toEqual(
+    ["alpha", "gamma"].map(
+      (id) =>
+        `The install record for ${id} points to npm package ${name}, which uses its name as the plugin ID. Check which npm package should supply this plugin.`,
+    ),
+  );
+  fs.writeFileSync(nativeManifest, "{");
+  expect(await warnings()).toEqual([]);
 });
 
 it("keeps recorded and installed npm names on the same warning line", async () => {
@@ -328,7 +358,7 @@ it("reports only new package advisories when the registry also needs repair", as
   });
   expect(advisories.toSorted()).toEqual([
     "The install record for alpha names npm package @scope/alpha. Its saved install path points to @scope/beta. Check which npm package should supply this plugin.",
-    "The install record for unrelated points to a package with manifest ID fish-audio-speech.",
+    "The install record for unrelated points to a package with manifest ID fish-audio-speech. Check which npm package should supply this plugin.",
   ]);
   await writeInstallRecords(stateDir, {
     email: { source: "clawhub", installPath: packageDir },
