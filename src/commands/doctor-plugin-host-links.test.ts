@@ -9,6 +9,7 @@ import { resolvePluginNpmGenerationProjectDir } from "../plugins/install-paths.j
 import * as installRecordsOwner from "../plugins/installed-plugin-index-records.js";
 import * as peerLinkTarget from "../plugins/plugin-peer-link-target.js";
 import { seedInstalledPluginIndex } from "../plugins/test-helpers/installed-plugin-index.js";
+import { writeManagedNpmPlugin } from "../plugins/test-helpers/managed-npm-plugin.js";
 import {
   listPluginOpenClawHostLinkIssues,
   maybeRepairPluginOpenClawHostLinks,
@@ -282,21 +283,60 @@ it("reports only new package advisories when the registry also needs repair", as
     fs.mkdirSync(installPath, { recursive: true });
     return { source: "npm" as const, installPath };
   };
+  const fish = "@openclaw/fish-audio-speech";
+  const installed = writeManagedNpmPlugin({
+    stateDir,
+    packageName: fish,
+    pluginId: "fish-audio-speech",
+    version: "1.0.0",
+    layout: "legacy",
+  });
+  const npm = path.join(stateDir, "npm");
+  writeJson(npm, { dependencies: { [fish]: "1.0.0", "@scope/beta": "1.0.0" } });
+  const fishRecord = { source: "npm", spec: fish, installPath: installed } as const;
+  const records = {
+    "fish-audio": fishRecord,
+    unrelated: fishRecord,
+    alpha: {
+      source: "npm",
+      spec: "@scope/alpha@latest",
+      installPath: path.join(npm, "node_modules/@scope/beta"),
+    },
+  } satisfies Record<string, PluginInstallRecord>;
+  const advisories: string[] = [];
+  await maybeRepairPluginOpenClawHostLinks({
+    ...doctorParams(stateDir, true),
+    installRecords: records,
+    managedPackageAdvisories: advisories,
+  });
+  expect(advisories.toSorted()).toEqual([
+    "The install record for alpha names npm package @scope/alpha. Its saved install path points to @scope/beta. Check which npm package should supply this plugin.",
+    "The install record for unrelated points to a package with manifest ID fish-audio-speech.",
+  ]);
+  expect(note).not.toHaveBeenCalled();
   await writeInstallRecords(stateDir, {
     email: { source: "clawhub", installPath: packageDir },
+    ...records,
+    newlyConflicting: fishRecord,
     previous: missing("previous"),
     additional: missing("additional"),
   });
   const hint = "Restore the plugin from its saved source, then rerun Doctor.";
   await maybeRepairPluginRegistryState({
     ...doctorParams(stateDir, true),
-    reportedConfigWarnings: [`Managed npm package previous is missing package.json. ${hint}`],
+    reportedConfigWarnings: [
+      ...advisories,
+      `Managed npm package previous is missing package.json. ${hint}`,
+    ],
   });
   expect(fs.realpathSync(staleHostDir)).toBe(fs.realpathSync(process.cwd()));
   const output = vi
     .mocked(note)
     .mock.calls.map(([message]) => message)
     .join("\n");
+  expect(output.match(/The install record for [^ ]+/g)).toEqual([
+    "The install record for newlyConflicting",
+  ]);
   expect(output).not.toContain("Managed npm package previous");
   expect(output).toContain(`Managed npm package additional is missing package.json. ${hint}`);
 });

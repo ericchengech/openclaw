@@ -121,6 +121,19 @@ function hostLinkNpmDir(params: InstalledPluginIndexStoreOptions): string {
     : resolveDefaultPluginNpmDir(params.env);
 }
 
+function conflictingRecordedNpmName(record: PluginInstallRecord, packageName: string) {
+  if (record.resolvedName && record.resolvedName !== packageName) {
+    return record.resolvedName;
+  }
+  for (const spec of [record.resolvedSpec, record.spec]) {
+    const name = spec && parseRegistryNpmSpec(spec)?.name;
+    if (name && name !== packageName) {
+      return name;
+    }
+  }
+  return undefined;
+}
+
 /** Check only packages the managed pass could not read, using the ledger current at reporting time. */
 export async function collectMissingManagedNpmPackageWarnings(
   pluginIds: ReadonlySet<string>,
@@ -142,24 +155,29 @@ export async function collectMissingManagedNpmPackageWarnings(
     if (!managed) {
       continue;
     }
-    const name = managed.packageName
-      .replaceAll("\u2028", "\\u2028")
-      .replaceAll("\u2029", "\\u2029");
-    if (pathMayExistSync(packageDir)) {
-      warnings.add(terminalText`Managed npm package ${name} is missing package.json.`);
+    const name = managed.packageName;
+    const conflict = conflictingRecordedNpmName(record, name);
+    const restoreHint = "Restore the plugin from its saved source, then rerun Doctor.";
+    if (conflict) {
+      warnings.add(
+        terminalText`The install record for ${id} names npm package ${conflict}. Its saved install path points to ${name}. Check which npm package should supply this plugin.`,
+      );
+    } else if (pathMayExistSync(packageDir)) {
+      warnings.add(
+        terminalText`Managed npm package ${name} is missing package.json. ${restoreHint}`,
+      );
     } else {
       const project = await readSafePackageManifest(managed.projectRoot).catch(() => null);
       const dependencies = asOptionalRecord(project?.dependencies);
-      if (dependencies && Object.hasOwn(dependencies, managed.packageName)) {
+      if (dependencies && Object.hasOwn(dependencies, name)) {
         warnings.add(
-          terminalText`The install directory for managed npm package ${name} is missing.`,
+          terminalText`The install directory for managed npm package ${name} is missing. ${restoreHint}`,
         );
       }
     }
   }
-  return Array.from(
-    warnings,
-    (warning) => `${warning} Restore the plugin from its saved source, then rerun Doctor.`,
+  return Array.from(warnings, (message) =>
+    message.replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029"),
   );
 }
 
@@ -474,7 +492,7 @@ export async function repairInstalledOpenClawHostLinks(
     managedNpmRoots?: string[];
     /** The repair coordinator checks these IDs against its post-recovery ledger. */
     missingManagedPackageIds?: Set<string>;
-    reportedConfigWarnings?: readonly string[];
+    onManagedPackageWarning?: (message: string) => void;
     installRecords: Record<string, PluginInstallRecord> | null;
     extensionsDir: string;
     logger: PluginPeerLinkLogger;
@@ -500,7 +518,7 @@ export async function repairInstalledOpenClawHostLinks(
   // Presence records a successful read, including manifests without an npm name.
   const packageNames =
     params.installRecords &&
-    (params.logger.warn || params.missingManagedPackageIds) &&
+    (params.logger.warn || params.onManagedPackageWarning || params.missingManagedPackageIds) &&
     params.managedNpmRoots?.length !== 0
       ? new Map<string, string | null>()
       : undefined;
@@ -528,6 +546,8 @@ export async function repairInstalledOpenClawHostLinks(
   if (packageNames) {
     const selected =
       params.managedNpmRoots && new Set(params.managedNpmRoots.map((root) => path.resolve(root)));
+    const warn =
+      params.onManagedPackageWarning ?? ((message: string) => params.logger.warn?.(message));
     const missingIds = params.missingManagedPackageIds ?? new Set<string>();
     const cache = createPluginCache();
     for (const [id, record] of Object.entries(records)) {
@@ -544,17 +564,26 @@ export async function repairInstalledOpenClawHostLinks(
         missingIds.add(id);
         continue;
       }
+      const conflict = name === null ? undefined : conflictingRecordedNpmName(record, name);
+      if (conflict) {
+        warn(
+          terminalText`The install record for ${id} names npm package ${conflict}. The installed package is ${name}. Check which npm package should supply this plugin.`,
+        );
+        continue;
+      }
       const plugin = withPluginCache(cache, () => loadPluginManifest(dir));
-      const recordedName =
-        record.resolvedName ?? parseRegistryNpmSpec(record.resolvedSpec ?? record.spec ?? "")?.name;
       if (plugin.ok && plugin.manifest.id !== id) {
-        params.logger.warn?.(
-          terminalText`The install record for ${id} points to a package with manifest ID ${plugin.manifest.id}.`,
-        );
-      } else if (recordedName && typeof name === "string" && name !== recordedName) {
-        params.logger.warn?.(
-          terminalText`The install record for ${id} names npm package ${recordedName}. The installed package is ${name}. Check which npm package should supply this plugin.`,
-        );
+        const { resolveTrustedSourceLinkedOfficialNpmInstall } =
+          await import("./official-external-install-records.js");
+        const replacement =
+          name &&
+          resolveTrustedSourceLinkedOfficialNpmInstall({ pluginId: id, record })
+            ?.replacementPluginId;
+        if (plugin.manifest.id !== replacement) {
+          warn(
+            terminalText`The install record for ${id} points to a package with manifest ID ${plugin.manifest.id}.`,
+          );
+        }
       }
     }
     if (!params.missingManagedPackageIds && missingIds.size > 0) {
@@ -563,9 +592,7 @@ export async function repairInstalledOpenClawHostLinks(
         records,
         params,
       )) {
-        if (!params.reportedConfigWarnings?.includes(warning)) {
-          params.logger.warn?.(warning);
-        }
+        warn(warning);
       }
     }
   }

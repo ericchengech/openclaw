@@ -303,11 +303,9 @@ describe("doctor repair sequencing", () => {
     expect(mocks.maybeRepairStaleManagedNpmBundledPlugins).toHaveBeenCalledWith(
       expect.objectContaining({ config, prompter: { shouldRepair: true } }),
     );
-    expect(mocks.maybeRepairPluginOpenClawHostLinks).toHaveBeenCalledWith({
-      env,
-      missingManagedPackageIds: expect.any(Set),
-      prompter: { shouldRepair: true },
-    });
+    expect(mocks.maybeRepairPluginOpenClawHostLinks).toHaveBeenCalledWith(
+      expect.objectContaining({ env, prompter: { shouldRepair: true } }),
+    );
     expect(mocks.repairMissingConfiguredPluginInstalls).toHaveBeenCalledWith(
       expect.objectContaining({ baselineRecords: {}, repairVersionDrift: true }),
     );

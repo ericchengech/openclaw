@@ -202,6 +202,7 @@ export async function runDoctorRepairSequence(params: {
   const missingManagedPackageIds = new Set<string>();
   const repairedPluginOpenClawHostLinks = await maybeRepairPluginOpenClawHostLinks({
     missingManagedPackageIds,
+    managedPackageAdvisories: advisoryNotes,
     env,
     prompter: { shouldRepair: true },
   });

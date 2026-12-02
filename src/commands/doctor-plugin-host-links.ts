@@ -27,6 +27,7 @@ type PluginHostLinkDoctorParams = InstalledPluginIndexRecordStoreOptions & {
   prompter: Pick<DoctorPrompter, "shouldRepair">;
   installRecords?: Record<string, PluginInstallRecord>;
   missingManagedPackageIds?: Set<string>;
+  managedPackageAdvisories?: string[];
   reportedConfigWarnings?: readonly string[];
   beforePersistentEffect?: () => void | Promise<void>;
 };
@@ -169,14 +170,22 @@ export async function maybeRepairPluginOpenClawHostLinks(
   const installRecords = params.installRecords ?? (await loadHostLinkInstallRecords(params));
 
   const warnings = new Set<string>();
+  const singleLine = (message: string) =>
+    message.replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
   const logger = {
     info() {},
-    warn: (message: string) =>
-      warnings.add(`- ${message.replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029")}`),
+    warn: (message: string) => warnings.add(singleLine(message)),
   };
   const repair = await repairInstalledOpenClawHostLinks({
     missingManagedPackageIds: params.missingManagedPackageIds,
-    reportedConfigWarnings: params.reportedConfigWarnings,
+    onManagedPackageWarning: (message) => {
+      const warning = singleLine(message);
+      if (params.managedPackageAdvisories) {
+        params.managedPackageAdvisories.push(warning);
+      } else if (!params.reportedConfigWarnings?.includes(warning)) {
+        warnings.add(warning);
+      }
+    },
     installRecords,
     extensionsDir: resolveRegisteredPluginExtensionsRoot(params),
     env: params.env,
@@ -203,7 +212,7 @@ export async function maybeRepairPluginOpenClawHostLinks(
     }
   }
   if (warnings.size > 0) {
-    note(["OpenClaw host peer link warnings:", ...warnings].join("\n"), "Plugin registry");
+    note(`OpenClaw host peer link warnings:\n- ${[...warnings].join("\n- ")}`, "Plugin registry");
   }
 
   return repair.managedRepaired > 0 || repair.registeredRepaired > 0;
