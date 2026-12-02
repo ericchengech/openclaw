@@ -187,7 +187,6 @@ export function normalizePublicationLaneInputs(value) {
       "qualification_baselines_json",
       "publication_artifact_source_json",
       "preflight_first",
-      "require_normal_ci_reuse",
     ],
     "source-admission lane inputs",
   );
@@ -196,9 +195,9 @@ export function normalizePublicationLaneInputs(value) {
       if (typeof raw !== "string" || raw.length > 4096) {
         throw new Error(`invalid ${key}`);
       }
-      if (key === "preflight_first" || key === "require_normal_ci_reuse") {
+      if (key === "preflight_first") {
         if (raw !== "true") {
-          throw new Error(`${key} must be true when present`);
+          throw new Error("preflight_first must be true when present");
         }
         return [key, raw];
       }
@@ -314,8 +313,7 @@ export function dispatchEnvelopeFromInputs(inputs) {
     Object.hasOwn(inputs, "extension_test_exclude_patterns_json") ||
     Object.hasOwn(inputs, "qualification_baselines_json") ||
     Object.hasOwn(inputs, "publication_artifact_source_json") ||
-    Object.hasOwn(inputs, "preflight_first") ||
-    Object.hasOwn(inputs, "require_normal_ci_reuse")
+    Object.hasOwn(inputs, "preflight_first")
   ) {
     throw new Error("source intent must use only the trusted_workflow_json envelope");
   }
@@ -325,12 +323,6 @@ export function dispatchEnvelopeFromInputs(inputs) {
     (envelope.validationPurpose !== "publish" || inputs.rerun_group !== "all")
   ) {
     throw new Error("preflight_first requires validation_purpose=publish and rerun_group=all");
-  }
-  if (
-    envelope.laneInputs?.require_normal_ci_reuse === "true" &&
-    (String(inputs.reuse_evidence) !== "true" || inputs.rerun_group !== "all")
-  ) {
-    throw new Error("require_normal_ci_reuse requires reuse_evidence=true and rerun_group=all");
   }
   return envelope;
 }

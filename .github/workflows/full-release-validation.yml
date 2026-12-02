@@ -184,7 +184,6 @@ env:
   FULL_RELEASE_LANE_INPUTS_CONTRACT: "1"
   FULL_RELEASE_PREFLIGHT_FIRST_CONTRACT: "1"
   FULL_RELEASE_ARTIFACT_RECOVERY_CONTRACT: "2"
-  FULL_RELEASE_REQUIRE_NORMAL_CI_REUSE_CONTRACT: "1"
   CHILD_EVIDENCE_REUSE: ${{ inputs.reuse_evidence && inputs.rerun_group == 'all' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-ci/')) }}
 
 jobs:
@@ -219,7 +218,6 @@ jobs:
       candidate_request_sha256: ${{ steps.candidate_request.outputs.request_sha256 }}
       source_admission_json: ${{ steps.publication_admission.outputs.json }}
       preflight_first: ${{ steps.publication_dispatch.outputs.preflight_first }}
-      require_normal_ci_reuse: ${{ steps.publication_dispatch.outputs.require_normal_ci_reuse }}
       validation_purpose: ${{ steps.publication_request.outputs.validation_purpose }}
       publication_selection_json: ${{ steps.publication_request.outputs.publication_selection_json }}
       plugin_npm_preflight_required: ${{ steps.plugin_npm_preflight.outputs.required }}
@@ -1332,7 +1330,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHILD_WORKFLOW_KIND: ci
-          REQUIRE_NORMAL_CI_REUSE: ${{ needs.resolve_target.outputs.require_normal_ci_reuse }}
           QUALIFICATION_BASELINES_JSON: ${{ needs.resolve_target.outputs.qualification_baselines_json }}
           CI_RELEASE_SCOPE: ${{ needs.resolve_target.outputs.ci_release_scope }}
           TARGET_REF: ${{ inputs.ref }}
@@ -1450,15 +1447,10 @@ jobs:
                 return 0
               else
                 dispatch_status=$?
-                if [[ "$dispatch_status" != 3 && !( "$CHILD_WORKFLOW_KIND" == ci && "${REQUIRE_NORMAL_CI_REUSE:-false}" == true ) ]]; then
+                if [[ "$dispatch_status" != 3 ]]; then
                   echo "::warning::Child reuse lookup exited ${dispatch_status}; dispatching fresh work." >&2
                 fi
               fi
-            fi
-
-            if [[ "$CHILD_WORKFLOW_KIND" == ci && "${REQUIRE_NORMAL_CI_REUSE:-false}" == true ]]; then
-              echo "::error::No authenticated normal CI evidence could be reused; refusing fresh dispatch." >&2
-              return 1
             fi
 
             encoded_workflow_ref="$(jq -rn --arg value "$CHILD_WORKFLOW_REF" '$value | @uri')"

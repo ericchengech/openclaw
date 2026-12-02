@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { buildFrozenTargetWorkflowRequest } from "../../scripts/lib/frozen-target-workflow-request.mjs";
 import {
   decodePublicationDispatchEnvelope,
-  dispatchEnvelopeFromInputs,
   publicationDispatchEnvelope,
 } from "../../scripts/lib/full-release-publication-inputs.mjs";
 
@@ -12,25 +11,6 @@ const baselines = {
 };
 
 describe("publication dispatch frozen lane inputs", () => {
-  it("retains strict normal CI reuse only for reuse-enabled all-group dispatch", () => {
-    const laneInputs = { require_normal_ci_reuse: "true" };
-    const inputs = {
-      trusted_workflow_json: publicationDispatchEnvelope(
-        null,
-        { validationPurpose: "diagnostic", publicationSelection: null },
-        laneInputs,
-      ),
-      rerun_group: "all",
-      reuse_evidence: true,
-    };
-    expect(dispatchEnvelopeFromInputs(inputs).laneInputs).toEqual(laneInputs);
-    expect(() => dispatchEnvelopeFromInputs({ ...inputs, reuse_evidence: false })).toThrow(
-      "requires reuse_evidence=true",
-    );
-    expect(() => dispatchEnvelopeFromInputs({ ...inputs, rerun_group: "ci" })).toThrow(
-      "rerun_group=all",
-    );
-  });
   it.each(["parent", "release-checks"])(
     "uses captured baselines for %s source admission",
     (workflow) => {

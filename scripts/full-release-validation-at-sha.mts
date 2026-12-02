@@ -545,18 +545,6 @@ export function parseArgs(argv: string[]) {
   if (!["true", "false"].includes(args.inputs.reuse_evidence)) {
     throw new Error("reuse_evidence must be true or false");
   }
-  if (
-    Object.hasOwn(args.inputs, "require_normal_ci_reuse") &&
-    !["true", "false"].includes(args.inputs.require_normal_ci_reuse ?? "")
-  ) {
-    throw new Error("require_normal_ci_reuse must be true or false");
-  }
-  if (
-    args.inputs.require_normal_ci_reuse === "true" &&
-    (args.inputs.reuse_evidence !== "true" || args.inputs.rerun_group !== "all")
-  ) {
-    throw new Error("require_normal_ci_reuse requires reuse_evidence=true and rerun_group=all");
-  }
   if (!["true", "false"].includes(args.inputs.fail_fast)) {
     throw new Error("fail_fast must be true or false");
   }
@@ -1140,7 +1128,6 @@ function resolveDispatchSelection(workflowSha: string, overrides: Record<string,
     qualification_baselines_json,
     publication_artifact_source_json,
     preflight_first,
-    require_normal_ci_reuse,
     known_flaky_jobs_json,
     ...wireOverrides
   } = overrides;
@@ -1148,8 +1135,7 @@ function resolveDispatchSelection(workflowSha: string, overrides: Record<string,
     extension_test_exclude_patterns_json === undefined &&
     qualification_baselines_json === undefined &&
     publication_artifact_source_json === undefined &&
-    preflight_first !== "true" &&
-    require_normal_ci_reuse !== "true"
+    preflight_first !== "true"
       ? undefined
       : {
           ...(extension_test_exclude_patterns_json === undefined
@@ -1160,7 +1146,6 @@ function resolveDispatchSelection(workflowSha: string, overrides: Record<string,
             ? {}
             : { publication_artifact_source_json }),
           ...(preflight_first === "true" ? { preflight_first } : {}),
-          ...(require_normal_ci_reuse === "true" ? { require_normal_ci_reuse } : {}),
         };
   requireDispatch(
     preflight_first === undefined || ["true", "false"].includes(preflight_first),
@@ -1169,11 +1154,6 @@ function resolveDispatchSelection(workflowSha: string, overrides: Record<string,
   requireDispatch(
     preflight_first !== "true" || workflow.env.FULL_RELEASE_PREFLIGHT_FIRST_CONTRACT === "1",
     `Tooling SHA ${workflowSha} does not support preflight_first; no remote refs or run were created.`,
-  );
-  requireDispatch(
-    require_normal_ci_reuse !== "true" ||
-      workflow.env.FULL_RELEASE_REQUIRE_NORMAL_CI_REUSE_CONTRACT === "1",
-    `Tooling SHA ${workflowSha} does not support require_normal_ci_reuse; no remote refs or run were created.`,
   );
   requireDispatch(
     laneInputs === undefined || workflow.env.FULL_RELEASE_LANE_INPUTS_CONTRACT === "1",
@@ -1697,7 +1677,6 @@ async function reopenDispatch(path: string, args: ReturnType<typeof parseArgs>, 
       ...retainedInputs,
       ...envelope.laneInputs,
       preflight_first: envelope.laneInputs?.preflight_first ?? "false",
-      require_normal_ci_reuse: envelope.laneInputs?.require_normal_ci_reuse ?? "false",
       validation_purpose: retainedIntent.validationPurpose,
       publication_selection_json: retainedIntent.publicationSelectionJson,
     };

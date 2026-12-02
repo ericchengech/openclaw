@@ -3570,7 +3570,6 @@ function runFullReleaseChildDispatch(
     RELEASE_PROFILE: "stable",
     RELEASE_TAG: "v2026.8.1",
     RELEASE_CANDIDATE_BRANCH: "",
-    REQUIRE_NORMAL_CI_REUSE: "false",
     RERUN_GROUP: "all",
     RUN_RELEASE_SOAK: "false",
     SCENARIO: "",

@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -16,44 +16,6 @@ import { readFixtureJson } from "./z0632-fixtures.test-support.js";
 
 const tempDirs = useAutoCleanupTempDirTracker(afterEach);
 const workflow = readWorkflow(".github/workflows/full-release-validation.yml");
-it.each([3, 5])("does not dispatch normal CI under strict reuse after lookup exits %s", (code) => {
-  const root = tempDirs.make("strict-normal-ci-reuse-");
-  const bin = join(root, "bin");
-  mkdirSync(bin);
-  writeFileSync(
-    join(bin, "node"),
-    '#!/bin/sh\ncase "$*" in *--waiver-only*) exit 3;; esac\nexit ' + code + "\n",
-    { mode: 0o755 },
-  );
-  writeFileSync(join(bin, "gh"), '#!/bin/sh\ntouch "$CALLS"\nexit 91\n', { mode: 0o755 });
-  const run = String(step("normal_ci", "Dispatch CI").run)
-    .replaceAll(
-      "${{ fromJSON(needs.resolve_target.outputs.source_admission_json || '{}').qualificationAdmission != null }}",
-      "true",
-    )
-    .replaceAll("${{ needs.resolve_target.outputs.target_version }}", "2026.9.23");
-  const calls = join(root, "calls");
-  const result = spawnSync("bash", ["-e", "-c", run], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 10_000,
-    env: {
-      ...workflowEnv(),
-      PATH: bin + delimiter + process.env.PATH,
-      CALLS: calls,
-      GITHUB_WORKSPACE: root,
-      GITHUB_STEP_SUMMARY: join(root, "summary"),
-      CHILD_EVIDENCE_REUSE: "true",
-      CHILD_WORKFLOW_KIND: "ci",
-      REQUIRE_NORMAL_CI_REUSE: "true",
-      TARGET_REF: targetSha,
-    },
-  });
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain("refusing fresh dispatch");
-  expect(() => readFileSync(calls)).toThrow(/ENOENT/u);
-});
-
 const targetSha = "a".repeat(40);
 const contextRef = "release/2026.9.7";
 // The workflow verifies this descriptor before the request and dispatch steps.

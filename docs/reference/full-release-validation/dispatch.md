@@ -426,9 +426,5 @@ It does not relabel the publication bytes or inherit a prior aggregate verdict.
 Child-workload reuse is a separate decision: authenticate the producer tooling
 lineage, exact candidate and effective inputs, and live attempts, and apply the
 current admitted waiver policy. Set `reuse_evidence=false` to require fresh
-execution instead of selecting a historical publication source. For an all-group
-run on a reuse-capable ref with `reuse_evidence=true`, pass
-`-f require_normal_ci_reuse=true` to the exact-SHA dispatcher to fail the normal CI dispatch job on a reuse miss
-or lookup error instead of launching fresh normal CI. Other roles may still run
-fresh. To recover a failed FRV without rebuilding artifacts or rerunning any
-validation, use [receipt recovery with a later waiver ledger](/reference/full-release-validation/evidence#recover-with-a-later-waiver-ledger).
+execution instead of selecting a historical publication source. To recover a
+failed FRV without rebuilding artifacts or rerunning any validation, use [receipt recovery with a later waiver ledger](/reference/full-release-validation/evidence#recover-with-a-later-waiver-ledger).
