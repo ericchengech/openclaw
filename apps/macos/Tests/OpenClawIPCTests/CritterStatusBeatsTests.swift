@@ -119,13 +119,13 @@ struct CritterStatusBeatsTests {
             controlState: .degraded(stored),
             gatewayStatus: .running(details: nil),
             isPaused: false,
-            isSleeping: false))
+            isSleeping: true))
         #expect(!CritterStatusLabel.needsAttention(
             connectionMode: .local,
             controlState: .degraded("Cannot reach gateway"),
             gatewayStatus: .running(details: nil),
             isPaused: false,
-            isSleeping: false))
+            isSleeping: true))
     }
 
     @Test func `attention follows the configured owner`() {

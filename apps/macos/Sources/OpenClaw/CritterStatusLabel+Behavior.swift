@@ -361,8 +361,8 @@ extension CritterStatusLabel {
         case .remote:
             return GatewayConnectionPresentation(state: controlState).needsAttention
         case .local:
-            guard !isSleeping else { return false }
             if ControlChannel.isStoredGatewayTokenFailure(controlState) { return true }
+            guard !isSleeping else { return false }
             switch gatewayStatus {
             case .failed, .stopped:
                 return true
