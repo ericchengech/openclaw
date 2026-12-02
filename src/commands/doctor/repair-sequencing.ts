@@ -261,14 +261,12 @@ export async function runDoctorRepairSequence(params: {
     }),
   );
   if (missingManagedPackageIds.size > 0) {
-    appendNotes(
-      warningNotes,
-      await collectMissingManagedNpmPackageWarnings(
-        missingManagedPackageIds,
-        missingConfiguredPluginInstallRepair.records,
-        { env },
-      ),
+    const missing = await collectMissingManagedNpmPackageWarnings(
+      missingManagedPackageIds,
+      missingConfiguredPluginInstallRepair.records,
+      { env },
     );
+    advisoryNotes.push(...missing.map(sanitizeForLog));
   }
   const repairedPluginIds = missingConfiguredPluginInstallRepair.repairedPluginIds ?? [];
   if (

@@ -27,6 +27,7 @@ type PluginHostLinkDoctorParams = InstalledPluginIndexRecordStoreOptions & {
   prompter: Pick<DoctorPrompter, "shouldRepair">;
   installRecords?: Record<string, PluginInstallRecord>;
   missingManagedPackageIds?: Set<string>;
+  reportedConfigWarnings?: readonly string[];
   beforePersistentEffect?: () => void | Promise<void>;
 };
 
@@ -175,6 +176,7 @@ export async function maybeRepairPluginOpenClawHostLinks(
   };
   const repair = await repairInstalledOpenClawHostLinks({
     missingManagedPackageIds: params.missingManagedPackageIds,
+    reportedConfigWarnings: params.reportedConfigWarnings,
     installRecords,
     extensionsDir: resolveRegisteredPluginExtensionsRoot(params),
     env: params.env,

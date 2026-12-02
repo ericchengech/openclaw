@@ -174,6 +174,7 @@ async function maybeRepairStaleManagedNpmInstallGenerations(
 type PluginRegistryDoctorRepairParams = Omit<LoadInstalledPluginIndexParams, "config"> &
   InstalledPluginIndexStoreOptions & {
     config: OpenClawConfig;
+    reportedConfigWarnings?: readonly string[];
     prompter: Pick<DoctorPrompter, "shouldRepair">;
   };
 

@@ -291,9 +291,12 @@ describe("doctor repair sequencing", () => {
     });
 
     const result = await runRepairs(structuredClone(config), { env });
-    expect(result.warningNotes).toContain(
-      "Managed npm package unresolved is missing package.json.",
-    );
+    const advisory =
+      "Managed npm package unresolved is missing package.json. Restore the plugin from its saved source, then rerun Doctor.";
+    expect(result.advisoryNotes).toContain(advisory);
+    expect(result.displayWarningNotes).toContain(advisory);
+    expect(result.repairWarningNotes).not.toContain(advisory);
+    expect(result.modelRetirementBlockers).not.toContain("model-retirement.warning-notes");
     expect(result.warningNotes.join("\n")).not.toContain("Managed npm package restored");
 
     expect(events).toEqual(["bundled-shadow-cleanup", "openclaw-peer-links", "missing-installs"]);

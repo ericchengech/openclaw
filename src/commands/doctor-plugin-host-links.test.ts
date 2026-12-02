@@ -215,14 +215,14 @@ it.each(["isolated", "legacy"])(
     const repair = () => maybeRepairPluginOpenClawHostLinks(doctorParams(stateDir, true));
     expect(await repair()).toBe(false);
     expect(note).toHaveBeenCalledExactlyOnceWith(
-      `OpenClaw host peer link warnings:\n- Managed npm package ${name} is missing package.json.`,
+      `OpenClaw host peer link warnings:\n- Managed npm package ${name} is missing package.json. Restore the plugin from its saved source, then rerun Doctor.`,
       "Plugin registry",
     );
     vi.mocked(note).mockClear();
     fs.rmSync(packageDir, { recursive: true });
     expect(await repair()).toBe(false);
     expect(note).toHaveBeenCalledExactlyOnceWith(
-      `OpenClaw host peer link warnings:\n- The install directory for managed npm package ${name} is missing.`,
+      `OpenClaw host peer link warnings:\n- The install directory for managed npm package ${name} is missing. Restore the plugin from its saved source, then rerun Doctor.`,
       "Plugin registry",
     );
     expect(noteCommandBlock).not.toHaveBeenCalled();
@@ -273,6 +273,32 @@ it("relinks a cloned plugin without changing the source host link or package", a
   expect(fs.readlinkSync(staleHostDir)).toBe(oldHost);
   expect(fs.readFileSync(path.join(packageDir, "package.json"))).toEqual(sourceManifest);
   expect(fs.readFileSync(path.join(oldHost, "package.json"))).toEqual(hostManifest);
+});
+
+it("reports only new package advisories when the registry also needs repair", async () => {
+  const { stateDir, packageDir, staleHostDir } = makePlugin();
+  const missing = (id: string) => {
+    const installPath = path.join(stateDir, "npm", "node_modules", id);
+    fs.mkdirSync(installPath, { recursive: true });
+    return { source: "npm" as const, installPath };
+  };
+  await writeInstallRecords(stateDir, {
+    email: { source: "clawhub", installPath: packageDir },
+    previous: missing("previous"),
+    additional: missing("additional"),
+  });
+  const hint = "Restore the plugin from its saved source, then rerun Doctor.";
+  await maybeRepairPluginRegistryState({
+    ...doctorParams(stateDir, true),
+    reportedConfigWarnings: [`Managed npm package previous is missing package.json. ${hint}`],
+  });
+  expect(fs.realpathSync(staleHostDir)).toBe(fs.realpathSync(process.cwd()));
+  const output = vi
+    .mocked(note)
+    .mock.calls.map(([message]) => message)
+    .join("\n");
+  expect(output).not.toContain("Managed npm package previous");
+  expect(output).toContain(`Managed npm package additional is missing package.json. ${hint}`);
 });
 
 it("reports a stale registered extensions-root host without changing it in read-only doctor", async () => {

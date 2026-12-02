@@ -374,6 +374,8 @@ export function resolveInitialDoctorHealthContributions(params: {
           await import("../commands/doctor-plugin-registry.js");
         const result = await maybeRepairPluginRegistryState({
           config: ctx.cfg,
+          // Config repair has already presented its unresolved package advisories.
+          reportedConfigWarnings: ctx.configResult.warnings,
           env: process.env,
           prompter: ctx.prompter,
         });

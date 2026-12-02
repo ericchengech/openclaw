@@ -157,7 +157,10 @@ export async function collectMissingManagedNpmPackageWarnings(
       }
     }
   }
-  return [...warnings];
+  return Array.from(
+    warnings,
+    (warning) => `${warning} Restore the plugin from its saved source, then rerun Doctor.`,
+  );
 }
 
 function resolveOpenClawHostRoot(): string | null {
@@ -471,6 +474,7 @@ export async function repairInstalledOpenClawHostLinks(
     managedNpmRoots?: string[];
     /** The repair coordinator checks these IDs against its post-recovery ledger. */
     missingManagedPackageIds?: Set<string>;
+    reportedConfigWarnings?: readonly string[];
     installRecords: Record<string, PluginInstallRecord> | null;
     extensionsDir: string;
     logger: PluginPeerLinkLogger;
@@ -559,7 +563,9 @@ export async function repairInstalledOpenClawHostLinks(
         records,
         params,
       )) {
-        params.logger.warn?.(warning);
+        if (!params.reportedConfigWarnings?.includes(warning)) {
+          params.logger.warn?.(warning);
+        }
       }
     }
   }
