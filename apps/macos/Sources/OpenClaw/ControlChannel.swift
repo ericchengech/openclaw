@@ -441,7 +441,7 @@ final class ControlChannel {
 
     /// True when the control channel is degraded with the stored-token message.
     static func isStoredGatewayTokenFailure(_ state: ConnectionState) -> Bool {
-        state == .degraded(Self.storedGatewayTokenMessage)
+        state == .degraded(self.storedGatewayTokenMessage)
     }
 
     static func friendlyGatewayMessage(

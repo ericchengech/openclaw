@@ -42,7 +42,8 @@ enum GatewayConnectionTone: Equatable {
 
 @MainActor
 struct LocalGatewayConnectionPresentation {
-    static let credentialHelpURL = URL(string: "https://docs.openclaw.ai/platforms/mac/bundled-gateway#local-authentication")!
+    static let credentialHelpURL =
+        URL(string: "https://docs.openclaw.ai/platforms/mac/bundled-gateway#local-authentication")!
     static let credentialHelpTitle = String(localized: "Learn more")
 
     struct CredentialIssue {
@@ -58,8 +59,13 @@ struct LocalGatewayConnectionPresentation {
     let credentialIssue: CredentialIssue?
     let readinessFailure: String?
 
-    var hasFailure: Bool { self.credentialIssue != nil || self.readinessFailure != nil }
-    var offersDashboardSettings: Bool { self.credentialIssue == nil }
+    var hasFailure: Bool {
+        self.credentialIssue != nil || self.readinessFailure != nil
+    }
+
+    var offersDashboardSettings: Bool {
+        self.credentialIssue == nil
+    }
 
     init?(mode: AppState.ConnectionMode, state: ControlChannel.ConnectionState, readinessFailure: String?) {
         guard mode == .local else { return nil }

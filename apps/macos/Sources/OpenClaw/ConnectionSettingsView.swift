@@ -257,7 +257,9 @@ struct ConnectionSettingsView: View {
 
     // MARK: - Local
 
-    private func localGatewaySection(credentialIssue: LocalGatewayConnectionPresentation.CredentialIssue?) -> some View {
+    private func localGatewaySection(
+        credentialIssue: LocalGatewayConnectionPresentation.CredentialIssue?) -> some View
+    {
         Section {
             if !self.isNixMode {
                 switch self.gatewayManager.installation {
